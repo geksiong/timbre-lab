@@ -1,7 +1,7 @@
 import React from 'react';
 import { Download } from 'lucide-react';
 
-export type StudioView = 'patchbay' | 'modMatrix' | 'guide' | 'embed' | 'midi' | 'about' | 'presets';
+export type StudioView = 'patchbay' | 'wavetables' | 'modMatrix' | 'guide' | 'embed' | 'midi' | 'about' | 'presets';
 
 interface HeaderBarProps {
   activeView: StudioView;
@@ -18,6 +18,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 }) => {
   const navItems: { id: StudioView; label: string }[] = [
     { id: 'patchbay', label: 'Patchbay' },
+    { id: 'wavetables', label: 'Wavetables' },
     { id: 'modMatrix', label: 'Mod Matrix' },
     { id: 'guide', label: 'Guide' },
     { id: 'embed', label: 'Embed & API' },

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ETHNIC_PRESETS } from './data/ethnicPresets';
 import { AMBIENT_PRESETS } from './data/ambientPresets';
+import { WAVETABLE_PRESETS } from './data/wavetablePresets';
 import { GM_PRESETS } from './data/gmPresets';
 import { TEST_TUNES } from './data/testTunes';
 import { MidiController, MidiControllerState } from './engine/MidiController';
@@ -29,7 +30,13 @@ import {
   SynthConnection,
   SynthPatch,
   TuneSequence,
+  WavetableAsset,
 } from './engine/types';
+import {
+  WAVETABLE_FRAME_SIZE,
+  WAVETABLE_MAX_FRAMES,
+  normalizeFrame,
+} from './engine/wavetableEngine';
 import { AboutPage } from './components/AboutPage';
 import { EmbedApiModal } from './components/EmbedApiModal';
 import { GuidePage } from './components/GuidePage';
@@ -44,6 +51,7 @@ import { PlayableKeyboard } from './components/PlayableKeyboard';
 import { PresetLibraryDrawer } from './components/PresetLibraryDrawer';
 import { SampleAnalyzerModal } from './components/SampleAnalyzerModal';
 import { WaveformScopes } from './components/WaveformScopes';
+import { WavetableStudio } from './components/WavetableStudio';
 
 const SAVED_STORAGE_KEY = 'timbre_lab_custom_presets_v1';
 const THEME_STORAGE_KEY = 'timbre_lab_theme';
@@ -168,6 +176,43 @@ function sanitizePatch(raw: unknown, strictTypes = false): { patch: SynthPatch |
     obj.macroDefaults && typeof obj.macroDefaults === 'object'
       ? (obj.macroDefaults as Record<string, unknown>)
       : null;
+  const validWavetables: WavetableAsset[] | undefined = Array.isArray(obj.wavetables)
+    ? obj.wavetables
+        .filter((w): w is Record<string, unknown> => Boolean(w && typeof w === 'object'))
+        .filter((w) => typeof w.id === 'string' && w.id.trim().length > 0 && Array.isArray(w.frames))
+        .map((w) => {
+          const rawFrames = (w.frames as unknown[])
+            .filter((fr): fr is number[] => Array.isArray(fr) && fr.length >= 16)
+            .slice(0, WAVETABLE_MAX_FRAMES)
+            .map((fr) => {
+              if (fr.length === WAVETABLE_FRAME_SIZE) {
+                return fr.map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0));
+              }
+              const resampled = new Array<number>(WAVETABLE_FRAME_SIZE);
+              for (let i = 0; i < WAVETABLE_FRAME_SIZE; i++) {
+                const pos = (i / WAVETABLE_FRAME_SIZE) * fr.length;
+                const i0 = Math.floor(pos) % fr.length;
+                const i1 = (i0 + 1) % fr.length;
+                const t = pos - Math.floor(pos);
+                resampled[i] = (Number(fr[i0]) || 0) * (1 - t) + (Number(fr[i1]) || 0) * t;
+              }
+              return normalizeFrame(resampled);
+            });
+          const src: WavetableAsset['source'] =
+            w.source === 'factory' || w.source === 'extracted' ? w.source : 'edited';
+          return {
+            id: String(w.id).trim(),
+            name: typeof w.name === 'string' && w.name.trim() ? w.name.trim() : 'Custom Wavetable',
+            source: src,
+            description: typeof w.description === 'string' ? w.description : undefined,
+            frames: rawFrames,
+            originFile: typeof w.originFile === 'string' ? w.originFile : undefined,
+            detectedHz: typeof w.detectedHz === 'number' && Number.isFinite(w.detectedHz) ? w.detectedHz : undefined,
+          } as WavetableAsset;
+        })
+        .filter((w) => w.frames.length > 0)
+    : undefined;
+
   const patch: SynthPatch = {
     schemaVersion: '1.0',
     id: typeof obj.id === 'string' && obj.id ? obj.id : `imported-${Date.now().toString(36)}`,
@@ -197,13 +242,14 @@ function sanitizePatch(raw: unknown, strictTypes = false): { patch: SynthPatch |
     nodes: validNodes,
     connections: validConnections,
     modMatrix: validModMatrix,
+    wavetables: validWavetables && validWavetables.length > 0 ? validWavetables : undefined,
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
   };
 
   return { patch };
 }
 
-type MobileTab = 'patchbay' | 'modMatrix' | 'presets' | 'inspector' | 'scopes' | 'guide' | 'about';
+type MobileTab = 'patchbay' | 'wavetables' | 'modMatrix' | 'presets' | 'inspector' | 'scopes' | 'guide' | 'about';
 
 export default function App() {
   const engineRef = useRef<SynthEngine | null>(null);
@@ -331,8 +377,13 @@ export default function App() {
   const [selectedOutputDeviceId, setSelectedOutputDeviceId] = useState<string>('default');
   const audioOutputSupported = useMemo(() => engine.isAudioOutputSelectionSupported(), [engine]);
 
+  const ambientAndWavetablePresets = useMemo(
+    () => [...WAVETABLE_PRESETS, ...AMBIENT_PRESETS],
+    []
+  );
+
   const allBuiltInPresets = useMemo(
-    () => [...ETHNIC_PRESETS, ...AMBIENT_PRESETS, ...GM_PRESETS],
+    () => [...ETHNIC_PRESETS, ...WAVETABLE_PRESETS, ...AMBIENT_PRESETS, ...GM_PRESETS],
     []
   );
   const isDirty = useMemo(
@@ -943,6 +994,104 @@ export default function App() {
     setMobileTab('modMatrix');
   }, []);
 
+  const handleOpenWavetableStudio = useCallback((nodeId?: string) => {
+    if (nodeId) setSelectedNodeId(nodeId);
+    setActiveView('wavetables');
+    setMobileTab('wavetables');
+  }, []);
+
+  const handleUpsertWavetable = useCallback(
+    (asset: WavetableAsset, recordHistory = true) => {
+      engine.updateWavetableAsset(asset);
+      applyTrackedMutation((prev) => {
+        const list = prev.wavetables ?? [];
+        const exists = list.some((t) => t.id === asset.id);
+        const nextList = exists
+          ? list.map((t) => (t.id === asset.id ? asset : t))
+          : [asset, ...list];
+        return { ...prev, wavetables: nextList };
+      }, recordHistory);
+    },
+    [applyTrackedMutation, engine]
+  );
+
+  const handleUpsertManyWavetables = useCallback(
+    (assets: WavetableAsset[]) => {
+      for (const a of assets) {
+        engine.updateWavetableAsset(a);
+      }
+      applyTrackedMutation((prev) => {
+        const byId = new Map<string, WavetableAsset>(
+          (prev.wavetables ?? []).map((t) => [t.id, t])
+        );
+        for (const a of assets) {
+          byId.set(a.id, a);
+        }
+        return { ...prev, wavetables: Array.from(byId.values()) };
+      }, true);
+    },
+    [applyTrackedMutation, engine]
+  );
+
+  const handleDeleteWavetable = useCallback(
+    (wavetableId: string) => {
+      applyTrackedMutation((prev) => ({
+        ...prev,
+        wavetables: (prev.wavetables ?? []).filter((t) => t.id !== wavetableId),
+      }), true);
+      showNotice('Deleted custom wavetable');
+    },
+    [applyTrackedMutation, showNotice]
+  );
+
+  const handleAddWavetableSynthToPatch = useCallback(() => {
+    const cur = patchRef.current;
+    const existingWtCount = cur.nodes.filter((n) => n.type === 'wavetableSynth').length;
+    const newId = `wt_${Date.now().toString(36)}`;
+    const newNode = createDefaultNode('wavetableSynth', newId, {
+      x: 40,
+      y: 64 + existingWtCount * 224,
+    });
+    newNode.label =
+      existingWtCount === 0
+        ? 'Wavetable Synth'
+        : `Wavetable Layer ${existingWtCount + 1}`;
+
+    // Auto-wire output into the first filter, envelope, or output module for instant sound
+    const targetNode =
+      cur.nodes.find((n) => n.type === 'filter') ||
+      cur.nodes.find((n) => n.type === 'envelope') ||
+      cur.nodes.find((n) => n.type === 'output');
+
+    const newConns: SynthConnection[] = targetNode
+      ? [
+          {
+            id: `conn_${Date.now().toString(36)}_wt`,
+            fromNode: newId,
+            fromPort: 'out',
+            toNode: targetNode.id,
+            toPort: 'in',
+            amount: 1.0,
+          },
+        ]
+      : [];
+
+    applyTrackedMutation(
+      (prev) => ({
+        ...prev,
+        nodes: [...prev.nodes, newNode],
+        connections: [...prev.connections, ...newConns],
+      }),
+      true
+    );
+    setSelectedNodeId(newId);
+    showNotice(
+      targetNode
+        ? `Added "${newNode.label}" wired to ${targetNode.label || targetNode.type}`
+        : `Added "${newNode.label}"`
+    );
+  }, [applyTrackedMutation, showNotice]);
+
   const handleAutoLayout = useCallback(
     (modeOverride?: AutoLayoutMode) => {
       const targetMode = modeOverride ?? layoutMode;
@@ -1197,6 +1346,8 @@ export default function App() {
     if (view === 'presets') {
       setLeftDrawerOpen(true);
       setMobileTab('presets');
+    } else if (view === 'wavetables') {
+      setMobileTab('wavetables');
     } else if (view === 'modMatrix') {
       setMobileTab('modMatrix');
     } else if (view === 'guide') {
@@ -1223,6 +1374,7 @@ export default function App() {
         {(
           [
             { id: 'patchbay', label: 'Patchbay' },
+            { id: 'wavetables', label: 'Wavetables' },
             { id: 'modMatrix', label: 'Mod Matrix' },
             { id: 'guide', label: 'Guide' },
             { id: 'presets', label: 'Presets' },
@@ -1237,13 +1389,15 @@ export default function App() {
             onClick={() => {
               setMobileTab(t.id);
               setActiveView(
-                t.id === 'modMatrix'
-                  ? 'modMatrix'
-                  : t.id === 'guide'
-                    ? 'guide'
-                    : t.id === 'about'
-                      ? 'about'
-                      : 'patchbay'
+                t.id === 'wavetables'
+                  ? 'wavetables'
+                  : t.id === 'modMatrix'
+                    ? 'modMatrix'
+                    : t.id === 'guide'
+                      ? 'guide'
+                      : t.id === 'about'
+                        ? 'about'
+                        : 'patchbay'
               );
             }}
             className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 min-h-[36px] ${
@@ -1339,7 +1493,7 @@ export default function App() {
           <div className="w-full lg:w-[276px] h-full">
             <PresetLibraryDrawer
               ethnicPresets={ETHNIC_PRESETS}
-              ambientPresets={AMBIENT_PRESETS}
+              ambientPresets={ambientAndWavetablePresets}
               gmPresets={GM_PRESETS}
               savedPresets={savedPresets}
               tunes={TEST_TUNES}
@@ -1379,13 +1533,39 @@ export default function App() {
           </button>
         )}
 
-        {/* Center Patchbay Canvas or Mod Matrix Workspace */}
+        {/* Center Patchbay Canvas, Wavetable Studio, or Mod Matrix Workspace */}
         <div
           className={`${
-            mobileTab === 'patchbay' || mobileTab === 'modMatrix' ? 'flex' : 'hidden'
+            mobileTab === 'patchbay' || mobileTab === 'modMatrix' || mobileTab === 'wavetables'
+              ? 'flex'
+              : 'hidden'
           } lg:flex flex-1 min-w-0 h-full relative`}
         >
-          {activeView === 'modMatrix' || mobileTab === 'modMatrix' ? (
+          {activeView === 'wavetables' || mobileTab === 'wavetables' ? (
+            <WavetableStudio
+              patch={patch}
+              selectedNodeId={selectedNodeId}
+              activeNotes={activeNotes}
+              engine={engine}
+              theme={theme}
+              onSelectNode={(id) => setSelectedNodeId(id)}
+              onUpdateNodeParam={handleUpdateNodeParam}
+              onUpsertWavetable={handleUpsertWavetable}
+              onUpsertManyWavetables={handleUpsertManyWavetables}
+              onDeleteWavetable={handleDeleteWavetable}
+              onAddWavetableSynthToPatch={handleAddWavetableSynthToPatch}
+              onLoadPreset={(preset) => {
+                handleSelectPatch(preset);
+                setActiveView('wavetables');
+                setMobileTab('wavetables');
+              }}
+              onBackToPatchbay={() => {
+                setActiveView('patchbay');
+                setMobileTab('patchbay');
+              }}
+              onShowNotice={showNotice}
+            />
+          ) : activeView === 'modMatrix' || mobileTab === 'modMatrix' ? (
             <ModMatrixPanel
               patch={patch}
               focusedNodeId={focusedModNodeId}
@@ -1540,6 +1720,7 @@ export default function App() {
                 applyTrackedMutation((prev) => ({ ...prev, ...updates }))
               }
               onOpenModMatrixForNode={handleInspectModulation}
+              onOpenWavetableStudio={handleOpenWavetableStudio}
               onQuickMapMacro={handleQuickMapMacro}
               onDragStartHistory={handleStartGestureHistory}
               onCommitHistory={handleCommitGestureHistory}

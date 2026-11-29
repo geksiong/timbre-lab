@@ -6,10 +6,16 @@ import {
   getFormantVowelName,
 } from '../engine/carrierWaves';
 import { SynthEngine } from '../engine/SynthEngine';
-import { SynthNode } from '../engine/types';
+import { SynthNode, WavetableAsset, WavetableWarpMode } from '../engine/types';
+import {
+  evaluateWavetablePreview,
+  parseZones,
+  resolveWavetableAsset,
+} from '../engine/wavetableEngine';
 
 interface ModuleVisualizerProps {
   node: SynthNode;
+  wavetables?: WavetableAsset[];
   engine?: SynthEngine;
   theme?: 'light' | 'dark';
 }
@@ -149,11 +155,36 @@ interface VisualModel {
   accent: 'amber' | 'cyan';
 }
 
-function buildModuleVisual(node: SynthNode): VisualModel {
+function buildModuleVisual(node: SynthNode, wavetables?: WavetableAsset[]): VisualModel {
   const p = node.params;
   const N = 144;
 
   switch (node.type) {
+    case 'wavetableSynth': {
+      const zones = parseZones(p.zonesJson);
+      const primaryZone = zones.find((z) => !z.muted) ?? zones[0];
+      const asset = resolveWavetableAsset(primaryZone?.wavetableId || 'wt-analog-morph', wavetables);
+      const pos = clamp(Number(p.position ?? 0.28) + Number(primaryZone?.posOffset ?? 0), 0, 1);
+      const warpMode = String(p.warpMode ?? 'none') as WavetableWarpMode;
+      const warpAmount = clamp(Number(p.warpAmount ?? 0), 0, 1);
+      const gain = clamp(Number(p.gain ?? 0.8), 0, 1.2);
+      const samples = evaluateWavetablePreview(asset, pos, warpMode, warpAmount, N);
+      const refSamples =
+        warpMode !== 'none' && warpAmount > 0.02
+          ? evaluateWavetablePreview(asset, pos, 'none', 0, N)
+          : undefined;
+      const ampScale = Math.max(0.2, Math.min(1.02, gain));
+      return {
+        title: `Wavetable (${zones.length} ${zones.length === 1 ? 'Zone' : 'Zones'})`,
+        readout: `${asset.name} · Pos ${Math.round(pos * 100)}%${warpMode !== 'none' ? ` · ${warpMode}` : ''}`,
+        kind: 'wave',
+        primaryPath: samplesToPath(samples, ampScale),
+        referencePath: refSamples ? samplesToPath(refSamples, ampScale * 0.78) : undefined,
+        gridMode: 'bipolar',
+        accent: 'amber',
+      };
+    }
+
     case 'oscillator': {
       const wf = String(p.waveform ?? 'sawtooth');
       const gain = clamp(Number(p.gain ?? 0.7), 0, 1.2);
@@ -1289,6 +1320,7 @@ function buildModuleVisual(node: SynthNode): VisualModel {
 
 export const ModuleVisualizer: React.FC<ModuleVisualizerProps> = ({
   node,
+  wavetables,
   engine,
   theme = 'light',
 }) => {
@@ -1296,7 +1328,7 @@ export const ModuleVisualizer: React.FC<ModuleVisualizerProps> = ({
   const [viewMode, setViewMode] = useState<'model' | 'live'>('model');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const model = useMemo(() => buildModuleVisual(node), [node]);
+  const model = useMemo(() => buildModuleVisual(node, wavetables), [node, wavetables]);
 
   // Live audio oscilloscope when viewMode === 'live'
   useEffect(() => {

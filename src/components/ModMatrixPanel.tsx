@@ -31,6 +31,14 @@ export const MODULATABLE_PARAMS: Record<string, { key: string; label: string }[]
     { key: 'noiseQ', label: 'Noise Resonance Q' },
     { key: 'gain', label: 'Output Level' },
   ],
+  wavetableSynth: [
+    { key: 'pitch', label: 'Wavetable Pitch' },
+    { key: 'detune', label: 'Fine Detune' },
+    { key: 'position', label: 'Morph Position' },
+    { key: 'warpAmount', label: 'Phase Warp Intensity' },
+    { key: 'subLevel', label: 'Sub Octave Blend' },
+    { key: 'gain', label: 'Output Level' },
+  ],
   fmOperator: [
     { key: 'pitch', label: 'Carrier Pitch' },
     { key: 'modIndex', label: 'FM Depth' },

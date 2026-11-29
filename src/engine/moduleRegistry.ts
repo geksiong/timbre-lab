@@ -1,5 +1,6 @@
 import { ModuleCategory, ModuleDefinition, ModuleType, SynthNode } from './types';
 import { DEFAULT_CUSTOM_HARMONICS, WAVETABLE_BANKS } from './carrierWaves';
+import { DEFAULT_ZONES_JSON, WAVETABLE_WARP_MODES } from './wavetableEngine';
 
 export const MODULE_CATEGORY_META: Record<
   ModuleCategory,
@@ -175,6 +176,93 @@ export const MODULE_REGISTRY: Record<ModuleType, ModuleDefinition> = {
       { key: 'unisonDetune', label: 'Unison Spread', type: 'range', min: 0, max: 60, step: 1, unit: 'cents', defaultValue: 14, tooltip: 'Pitch spread across stacked unison voices.' },
       { key: 'stereoSpread', label: 'Stereo Width', type: 'range', min: 0, max: 1, step: 0.02, unit: '', defaultValue: 0.55, tooltip: 'Pans stacked unison voices across the stereo field.' },
       { key: 'gain', label: 'Level', type: 'range', min: 0, max: 1, step: 0.01, unit: '', defaultValue: 0.7 },
+    ],
+  },
+  wavetableSynth: {
+    type: 'wavetableSynth',
+    label: 'Wavetable Synth',
+    category: 'source',
+    description:
+      'Multi-zone morphing wavetable synthesizer with band-limited mip-mapping, octave key-range splits, real-time phase warp, waveform/harmonic editing, and audio slice extraction.',
+    acousticGuide:
+      'Scans smoothly through custom or audio-extracted single-cycle waveform frames, assigning different wavetables to distinct octave/key ranges across the keyboard with seamless crossfades.',
+    bowedTip:
+      'Assign a warm Sub Foundation wavetable to C1–B2, Bowed Cello Overtones to C3–B4, and Crystalline Glass or an extracted audio slice to C5–C8, then sweep Morph Position via LFO or Macro X.',
+    ports: [
+      { id: 'pitch', label: 'Pitch CV', direction: 'in', signal: 'cv' },
+      { id: 'pos', label: 'Morph Pos CV', direction: 'in', signal: 'cv' },
+      { id: 'warp', label: 'Warp CV', direction: 'in', signal: 'cv' },
+      { id: 'amp', label: 'Amp CV', direction: 'in', signal: 'cv' },
+      { id: 'out', label: 'Audio Out', direction: 'out', signal: 'audio' },
+    ],
+    params: [
+      {
+        key: 'position',
+        label: 'Morph Position',
+        type: 'range',
+        min: 0,
+        max: 1,
+        step: 0.005,
+        unit: '',
+        defaultValue: 0.25,
+        tooltip: 'Continuously scans across all frames in each zone’s active wavetable. Modulate via Morph Pos CV or Mod Matrix.',
+      },
+      {
+        key: 'warpMode',
+        label: 'Phase Warp Mode',
+        type: 'select',
+        options: WAVETABLE_WARP_MODES.map((m) => ({ value: m.value, label: m.label })),
+        defaultValue: 'none',
+        tooltip: 'Applies real-time spectral phase shaping (Asymmetric Bend, Hard Sync, PWM Squeeze, Wavefold, or PPG Quantize).',
+      },
+      {
+        key: 'warpAmount',
+        label: 'Warp Intensity',
+        type: 'range',
+        min: 0,
+        max: 1,
+        step: 0.01,
+        unit: '',
+        defaultValue: 0.0,
+        tooltip: 'Intensity of the selected phase warp mode. Modulate with Warp CV or Envelope for animated timbre motion.',
+      },
+      {
+        key: 'subLevel',
+        label: 'Sub Octave Blend',
+        type: 'range',
+        min: 0,
+        max: 1,
+        step: 0.01,
+        unit: '',
+        defaultValue: 0.15,
+        tooltip: 'Adds a clean -1 octave pure sine sub-oscillator beneath every active wavetable zone.',
+      },
+      { key: 'octave', label: 'Octave', type: 'range', min: -3, max: 3, step: 1, unit: 'oct', defaultValue: 0 },
+      { key: 'semitone', label: 'Semitone', type: 'range', min: -12, max: 12, step: 1, unit: 'st', defaultValue: 0 },
+      { key: 'detune', label: 'Fine Detune', type: 'range', min: -100, max: 100, step: 1, unit: 'cents', defaultValue: 0 },
+      {
+        key: 'unison',
+        label: 'Unison Voices',
+        type: 'select',
+        options: [
+          { value: '1', label: '1 Voice (Crisp)' },
+          { value: '3', label: '3 Voices (Lush)' },
+          { value: '5', label: '5 Voices (Wide Pad)' },
+        ],
+        defaultValue: '3',
+        tooltip: 'Stacks detuned unison wavetable oscillators per active keyzone.',
+      },
+      { key: 'unisonDetune', label: 'Unison Spread', type: 'range', min: 0, max: 60, step: 1, unit: 'cents', defaultValue: 12 },
+      { key: 'stereoSpread', label: 'Stereo Width', type: 'range', min: 0, max: 1, step: 0.02, unit: '', defaultValue: 0.6 },
+      { key: 'gain', label: 'Level', type: 'range', min: 0, max: 1.2, step: 0.01, unit: '', defaultValue: 0.78 },
+      {
+        key: 'zonesJson',
+        label: 'Octave Wavetable Zones',
+        type: 'select',
+        options: [{ value: DEFAULT_ZONES_JSON, label: 'Multi-Zone Map' }],
+        defaultValue: DEFAULT_ZONES_JSON,
+        visibleWhen: () => false,
+      },
     ],
   },
   fmOperator: {

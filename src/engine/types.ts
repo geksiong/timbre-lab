@@ -1,5 +1,6 @@
 export type ModuleType =
   | 'oscillator'
+  | 'wavetableSynth'
   | 'fmOperator'
   | 'physicalString'
   | 'modalResonator'
@@ -148,6 +149,41 @@ export type PresetCategory =
   | 'gm-sfx'
   | 'custom';
 
+export type WavetableWarpMode = 'none' | 'bend' | 'sync' | 'pwm' | 'fold' | 'quantize';
+
+export interface WavetableAsset {
+  id: string;
+  name: string;
+  source: 'factory' | 'edited' | 'extracted';
+  description?: string;
+  /** Array of single-cycle waveform frames (2..16 frames, 256 normalized samples each) */
+  frames: number[][];
+  /** Source audio filename when extracted from an uploaded audio file */
+  originFile?: string;
+  /** Detected fundamental frequency in Hz when pitch-locked from audio */
+  detectedHz?: number;
+}
+
+export interface WavetableZone {
+  id: string;
+  label: string;
+  wavetableId: string;
+  /** Inclusive MIDI note range (0..127) */
+  lowMidi: number;
+  highMidi: number;
+  /** Equal-power crossfade overlap in semitones outside zone edges (0..12) */
+  crossfadeSemitones: number;
+  /** Per-zone pitch transpose in semitones (-24..24) */
+  transpose: number;
+  /** Per-zone level trim (0..1.5) */
+  gain: number;
+  /** Per-zone wavetable morph position offset (-1..1) */
+  posOffset: number;
+  /** Per-zone stereo pan (-1..1) */
+  pan: number;
+  muted?: boolean;
+}
+
 export interface SynthPatch {
   schemaVersion: '1.0';
   id: string;
@@ -164,6 +200,8 @@ export interface SynthPatch {
   nodes: SynthNode[];
   connections: SynthConnection[];
   modMatrix?: ModMatrixSlot[];
+  /** Custom, edited, or audio-extracted wavetables bundled inside this instrument patch */
+  wavetables?: WavetableAsset[];
   updatedAt?: string;
 }
 

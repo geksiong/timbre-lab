@@ -33,6 +33,7 @@ import {
 } from '../engine/autoLayout';
 import { formatCarrierSummary, isAlternativeCarrierWaveform } from '../engine/carrierWaves';
 import { computePatchModulationSummary } from '../engine/modulationSummary';
+import { parseZones } from '../engine/wavetableEngine';
 import { ModuleType, PortSpec, SynthConnection, SynthNode, SynthPatch } from '../engine/types';
 import { PrecisionSlider } from './PrecisionSlider';
 
@@ -99,6 +100,12 @@ function getNodeSummary(node: SynthNode): string {
       const wf = String(p.waveform ?? 'saw');
       const wfText = isAlternativeCarrierWaveform(wf) ? formatCarrierSummary(wf, p) : wf;
       return `${wfText}${uni > 1 ? ` ${uni}x` : ''} · ${Number(p.octave ?? 0)} oct`;
+    }
+    case 'wavetableSynth': {
+      const zones = parseZones(p.zonesJson);
+      const pos = Math.round(Number(p.position ?? 0.28) * 100);
+      const warp = String(p.warpMode ?? 'none');
+      return `${zones.length} ${zones.length === 1 ? 'zone' : 'zones'} · pos ${pos}%${warp !== 'none' ? ` · ${warp}` : ''}`;
     }
     case 'fmOperator': {
       const cwf = String(p.carrierWave ?? 'sine');
@@ -667,6 +674,7 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
 
   const moduleChoices: ModuleType[] = [
     'oscillator',
+    'wavetableSynth',
     'fmOperator',
     'physicalString',
     'modalResonator',

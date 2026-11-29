@@ -10,6 +10,7 @@ import {
   PanelRightClose,
   Sliders,
   ArrowUpRight,
+  AudioWaveform,
 } from 'lucide-react';
 import {
   MODULE_CATEGORY_META,
@@ -28,6 +29,11 @@ import {
 } from '../engine/modulationSummary';
 import { SynthEngine } from '../engine/SynthEngine';
 import { ParamSpec, SynthConnection, SynthNode, SynthPatch } from '../engine/types';
+import {
+  midiToNoteName,
+  parseZones,
+  resolveWavetableAsset,
+} from '../engine/wavetableEngine';
 import { MODULATABLE_PARAMS } from './ModMatrixPanel';
 import { ModuleVisualizer } from './ModuleVisualizer';
 import { PrecisionSlider } from './PrecisionSlider';
@@ -54,6 +60,7 @@ interface NodeInspectorProps {
     updates: Partial<Pick<SynthPatch, 'name' | 'polyphony' | 'description' | 'macroLabels'>>
   ) => void;
   onOpenModMatrixForNode?: (nodeId: string) => void;
+  onOpenWavetableStudio?: (nodeId: string) => void;
   onQuickMapMacro?: (nodeId: string, paramKey: string, axis: 'macroX' | 'macroY') => void;
   onDragStartHistory?: () => void;
   onCommitHistory?: () => void;
@@ -177,6 +184,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onDeleteConnection,
   onUpdatePatchMeta,
   onOpenModMatrixForNode,
+  onOpenWavetableStudio,
   onQuickMapMacro,
   onDragStartHistory,
   onCommitHistory,
@@ -306,7 +314,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       {/* Pinned Parameter-Reactive Waveform / Response Visualizer (always visible while scrolling) */}
       {selectedNode && def && (
         <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0D121C]">
-          <ModuleVisualizer node={selectedNode} engine={engine} theme={theme} />
+          <ModuleVisualizer
+            node={selectedNode}
+            wavetables={patch.wavetables}
+            engine={engine}
+            theme={theme}
+          />
         </div>
       )}
 
@@ -394,6 +407,51 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 )}
               </div>
             )}
+
+            {/* Wavetable Synth Quick Zones Overview & Studio Launcher */}
+            {selectedNode.type === 'wavetableSynth' && (() => {
+              const wtZones = parseZones(selectedNode.params.zonesJson);
+              return (
+                <div className="bg-amber-500/8 dark:bg-amber-500/10 border border-amber-600/35 dark:border-amber-500/35 rounded-md p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-amber-950 dark:text-amber-200 inline-flex items-center gap-1.5">
+                      <AudioWaveform className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                      <span>Octave Wavetable Zones ({wtZones.length})</span>
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {wtZones.map((z) => {
+                      const asset = resolveWavetableAsset(z.wavetableId, patch.wavetables);
+                      return (
+                        <div
+                          key={z.id}
+                          className={`flex items-center justify-between gap-2 text-[11px] ${
+                            z.muted ? 'opacity-45 line-through' : ''
+                          }`}
+                        >
+                          <span className="font-mono tabular-nums text-amber-800 dark:text-amber-300 shrink-0">
+                            {midiToNoteName(z.lowMidi)}–{midiToNoteName(z.highMidi)}
+                          </span>
+                          <span className="truncate text-slate-700 dark:text-slate-200 flex-1 text-right">
+                            {asset.name}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {onOpenWavetableStudio && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenWavetableStudio(selectedNode.id)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 text-xs font-semibold rounded bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors"
+                    >
+                      <AudioWaveform className="w-3.5 h-3.5" />
+                      <span>Open Wavetable Editor, Zones &amp; Slicer</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Custom 16-Partial Harmonic Editor */}
             {((selectedNode.type === 'oscillator' &&

@@ -129,6 +129,7 @@ export function arePatchesEquivalent(a: SynthPatch, b: SynthPatch): boolean {
     nodes: p.nodes,
     connections: p.connections,
     modMatrix: p.modMatrix ?? [],
+    wavetables: p.wavetables ?? [],
   });
   return JSON.stringify(stripMeta(a)) === JSON.stringify(stripMeta(b));
 }
@@ -151,6 +152,7 @@ export const MUSICAL_SCALES: ScaleDefinition[] = [
 
 export const CORE_ESSENTIAL_PARAM_KEYS: Record<string, string[]> = {
   oscillator: ['waveform', 'pulseWidth', 'wavetableBank', 'wavetablePos', 'formantVowel', 'noiseCutoff', 'octave', 'unison', 'gain'],
+  wavetableSynth: ['position', 'warpMode', 'warpAmount', 'subLevel', 'unison', 'gain'],
   fmOperator: ['carrierWave', 'pulseWidth', 'wavetableBank', 'wavetablePos', 'formantVowel', 'noiseCutoff', 'ratio', 'modIndex', 'noiseFmDepth', 'gain'],
   physicalString: ['excitation', 'bowPressure', 'damping', 'brightness', 'rosin', 'gain'],
   modalResonator: ['material', 'exciterType', 'decay', 'brightness', 'inharmonicity', 'gain'],

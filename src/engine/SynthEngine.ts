@@ -7,6 +7,8 @@ import {
   SynthConnection,
   SynthNode,
   SynthPatch,
+  WavetableAsset,
+  WavetableWarpMode,
 } from './types';
 import {
   ALTERNATIVE_CARRIER_WORKLET_CODE,
@@ -39,6 +41,13 @@ import {
   QUANTIZER_SCALE_INDEX,
   UTILITY_FX_WORKLET_CODE,
 } from './utilityFxWorklets';
+import {
+  WAVETABLE_WARP_INDEX,
+  computeZoneWeight,
+  parseZones,
+  resolveWavetableAsset,
+} from './wavetableEngine';
+import { WAVETABLE_WORKLET_CODE } from './wavetableWorklet';
 
 const KARPLUS_WORKLET_CODE = `
 class KarplusStrongProcessor extends AudioWorkletProcessor {
@@ -588,6 +597,7 @@ ${SOURCE_WORKLET_CODE}
 ${PROCESSOR_WORKLET_CODE}
 ${MODULATOR_WORKLET_CODE}
 ${UTILITY_FX_WORKLET_CODE}
+${WAVETABLE_WORKLET_CODE}
 `;
 
 interface ActiveVoice {
@@ -611,6 +621,7 @@ interface VoiceNodeController {
   updateParams: (params: Record<string, number | string | boolean>, now: number) => void;
   setPitchBend?: (semitones: number, now: number) => void;
   setModWheel?: (amount: number, now: number) => void;
+  onWavetableAssetChanged?: (asset: WavetableAsset) => void;
 }
 
 interface MasterFxInstance {
@@ -1058,6 +1069,27 @@ export class SynthEngine {
       const ctrl = voice.nodeControllers.get(nodeId);
       if (ctrl) {
         ctrl.updateParams(params, now);
+      }
+    }
+  }
+
+  /** Hot-updates a custom/edited wavetable asset across the patch and all active sounding voices. */
+  public updateWavetableAsset(asset: WavetableAsset): void {
+    if (this.patch) {
+      const existing = this.patch.wavetables ?? [];
+      const idx = existing.findIndex((w) => w.id === asset.id);
+      if (idx >= 0) {
+        existing[idx] = asset;
+        this.patch.wavetables = [...existing];
+      } else {
+        this.patch.wavetables = [...existing, asset];
+      }
+    }
+    for (const voice of this.voices.values()) {
+      for (const ctrl of voice.nodeControllers.values()) {
+        if (ctrl.onWavetableAssetChanged) {
+          ctrl.onWavetableAssetChanged(asset);
+        }
       }
     }
   }
@@ -2525,6 +2557,272 @@ export class SynthEngine {
               });
             }
           }
+          break;
+        }
+
+        case 'wavetableSynth': {
+          const unisonCount = Math.max(1, Math.min(5, Math.round(finiteNum(node.params.unison, 3))));
+          const oscCount = unisonCount === 5 ? 5 : unisonCount === 3 ? 3 : 1;
+          const levelGain = track(ctx.createGain());
+          const ampCvTarget = track(ctx.createGain());
+          ampCvTarget.gain.value = 1;
+          levelGain.connect(ampCvTarget);
+
+          const pitchSum = track(ctx.createGain());
+          pitchSum.gain.value = 1;
+          const pitchConst = track(ctx.createConstantSource());
+          pitchConst.offset.value = 0;
+          pitchConst.connect(pitchSum);
+          pitchConst.start(now);
+          stopCallbacks.push(() => pitchConst.stop());
+          if (glideConst) glideConst.connect(pitchSum);
+
+          const posCvConst = track(ctx.createConstantSource());
+          posCvConst.offset.value = 0;
+          posCvConst.start(now);
+          stopCallbacks.push(() => posCvConst.stop());
+
+          const warpCvConst = track(ctx.createConstantSource());
+          warpCvConst.offset.value = 0;
+          warpCvConst.start(now);
+          stopCallbacks.push(() => warpCvConst.stop());
+
+          const posModConst = track(ctx.createConstantSource());
+          posModConst.offset.value = 0;
+          posModConst.start(now);
+          stopCallbacks.push(() => posModConst.stop());
+
+          const warpModConst = track(ctx.createConstantSource());
+          warpModConst.offset.value = 0;
+          warpModConst.start(now);
+          stopCallbacks.push(() => warpModConst.stop());
+
+          const subModConst = track(ctx.createConstantSource());
+          subModConst.offset.value = 0;
+          subModConst.start(now);
+          stopCallbacks.push(() => subModConst.stop());
+
+          const zones = parseZones(node.params.zonesJson);
+          const activeZones = zones
+            .map((z) => ({ zone: z, weight: computeZoneWeight(midi, z) }))
+            .filter((entry) => entry.weight > 0.005);
+
+          // Sum-normalize crossfaded zones so overlapping octave splits keep even loudness
+          const totalZoneWeight = activeZones.reduce((acc, e) => acc + e.weight * e.weight, 0);
+          const zoneNorm = totalZoneWeight > 1 ? 1 / Math.sqrt(totalZoneWeight) : 1;
+          const unisonNorm = 1 / Math.sqrt(oscCount);
+
+          interface ZoneWorkletUnit {
+            zoneId: string;
+            wavetableId: string;
+            weight: number;
+            transpose: number;
+            zoneGain: number;
+            posOffset: number;
+            zonePan: number;
+            worklet: AudioWorkletNode;
+            pan: StereoPannerNode;
+            subGain: GainNode;
+            unisonIdx: number;
+          }
+
+          const zoneUnits: ZoneWorkletUnit[] = [];
+          const fallbackOscs: { osc: OscillatorNode; transpose: number; pan: StereoPannerNode; idx: number }[] = [];
+
+          if (this.workletReady && activeZones.length > 0) {
+            for (const { zone, weight } of activeZones) {
+              const asset = resolveWavetableAsset(zone.wavetableId, this.patch?.wavetables);
+              for (let u = 0; u < oscCount; u++) {
+                try {
+                  const worklet = track(
+                    new AudioWorkletNode(ctx, 'timbre-wavetable-processor', {
+                      numberOfInputs: 0,
+                      numberOfOutputs: 1,
+                      outputChannelCount: [1],
+                    })
+                  );
+                  worklet.onprocessorerror = () => {
+                    this.workletReady = false;
+                  };
+                  worklet.port.postMessage({ type: 'setTable', frames: asset.frames });
+
+                  const subGain = track(ctx.createGain());
+                  subGain.gain.value = unisonNorm * zoneNorm * weight * zone.gain;
+                  const pan = track(ctx.createStereoPanner());
+
+                  pitchSum.connect(worklet.parameters.get('detune')!);
+                  posCvConst.connect(worklet.parameters.get('posCv')!);
+                  posModConst.connect(worklet.parameters.get('position')!);
+                  warpCvConst.connect(worklet.parameters.get('warpCv')!);
+                  warpModConst.connect(worklet.parameters.get('warpAmount')!);
+                  subModConst.connect(worklet.parameters.get('subLevel')!);
+
+                  worklet.connect(subGain);
+                  subGain.connect(pan);
+                  pan.connect(levelGain);
+                  stopCallbacks.push(() => {
+                    try {
+                      worklet.port.postMessage('stop');
+                    } catch {
+                      // ignore
+                    }
+                  });
+
+                  zoneUnits.push({
+                    zoneId: zone.id,
+                    wavetableId: zone.wavetableId,
+                    weight,
+                    transpose: zone.transpose,
+                    zoneGain: zone.gain,
+                    posOffset: zone.posOffset,
+                    zonePan: zone.pan,
+                    worklet,
+                    pan,
+                    subGain,
+                    unisonIdx: u,
+                  });
+                } catch {
+                  // ignore individual unit failure
+                }
+              }
+            }
+          } else if (activeZones.length > 0) {
+            // Graceful fallback when AudioWorklet is unavailable
+            for (const { zone, weight } of activeZones) {
+              const osc = track(ctx.createOscillator());
+              osc.type = 'sawtooth';
+              const g = track(ctx.createGain());
+              g.gain.value = zoneNorm * weight * zone.gain * 0.55;
+              const pan = track(ctx.createStereoPanner());
+              pitchSum.connect(osc.detune);
+              osc.connect(g);
+              g.connect(pan);
+              pan.connect(levelGain);
+              osc.start(now);
+              stopCallbacks.push(() => osc.stop());
+              fallbackOscs.push({ osc, transpose: zone.transpose, pan, idx: 0 });
+            }
+          }
+
+          const applyWavetable = (
+            p: Record<string, number | string | boolean>,
+            t: number,
+            immediate = false
+          ) => {
+            const merged = { ...this.getLiveNodeParams(node.id, node.params), ...p };
+            const oct = clampFinite(merged.octave, -3, 3, 0);
+            const st = clampFinite(merged.semitone, -24, 24, 0);
+            const det = clampFinite(merged.detune, -100, 100, 0);
+            const uniDetune = clampFinite(merged.unisonDetune, 0, 60, 12);
+            const spread = clampFinite(merged.stereoSpread, 0, 1, 0.6);
+            const basePos = clampFinite(merged.position, 0, 1, 0.25);
+            const warpModeStr = String(merged.warpMode ?? 'none') as WavetableWarpMode;
+            const warpIdx = WAVETABLE_WARP_INDEX[warpModeStr] ?? 0;
+            const warpAmt = clampFinite(merged.warpAmount, 0, 1, 0);
+            const subLv = clampFinite(merged.subLevel, 0, 1, 0.15);
+
+            // Re-parse zones so live per-zone gain / pan / posOffset / transpose tweaks reflect immediately
+            const liveZones = parseZones(merged.zonesJson);
+            const liveZoneMap = new Map(liveZones.map((z) => [z.id, z]));
+
+            for (const unit of zoneUnits) {
+              const lz = liveZoneMap.get(unit.zoneId);
+              const zTranspose = lz ? lz.transpose : unit.transpose;
+              const zGain = lz ? (lz.muted ? 0 : lz.gain) : unit.zoneGain;
+              const zPosOff = lz ? lz.posOffset : unit.posOffset;
+              const zPan = lz ? lz.pan : unit.zonePan;
+              if (lz && lz.wavetableId !== unit.wavetableId) {
+                unit.wavetableId = lz.wavetableId;
+                const nextAsset = resolveWavetableAsset(lz.wavetableId, this.patch?.wavetables);
+                unit.worklet.port.postMessage({ type: 'setTable', frames: nextAsset.frames });
+              }
+
+              const freq = clampFinite(
+                baseFreq * Math.pow(2, oct + (st + zTranspose + this.pitchBendSemitones) / 12),
+                15,
+                18000,
+                220
+              );
+              const params = unit.worklet.parameters;
+              const normOffset = oscCount === 1 ? 0 : (unit.unisonIdx / (oscCount - 1)) * 2 - 1;
+              params.get('warpMode')!.setValueAtTime(warpIdx, t);
+              setAudioParam(params.get('frequency')!, freq, t, 0.005, immediate);
+              setAudioParam(params.get('detune')!, det + normOffset * uniDetune, t, 0.006, immediate);
+              setAudioParam(
+                params.get('position')!,
+                Math.max(0, Math.min(1, basePos + zPosOff)),
+                t,
+                0.008,
+                immediate
+              );
+              setAudioParam(params.get('warpAmount')!, warpAmt, t, 0.008, immediate);
+              setAudioParam(params.get('subLevel')!, subLv, t, 0.008, immediate);
+              setAudioParam(
+                unit.subGain.gain,
+                unisonNorm * zoneNorm * unit.weight * zGain,
+                t,
+                0.008,
+                immediate
+              );
+              setAudioParam(
+                unit.pan.pan,
+                Math.max(-1, Math.min(1, zPan + normOffset * spread)),
+                t,
+                0.01,
+                immediate
+              );
+            }
+
+            for (const fo of fallbackOscs) {
+              const freq = clampFinite(
+                baseFreq * Math.pow(2, oct + (st + fo.transpose + this.pitchBendSemitones) / 12),
+                15,
+                18000,
+                220
+              );
+              setAudioParam(fo.osc.frequency, freq, t, 0.005, immediate);
+            }
+
+            setAudioParam(
+              levelGain.gain,
+              clampFinite(merged.gain, 0, 1.5, 0.78) * velNorm,
+              t,
+              0.005,
+              immediate
+            );
+          };
+
+          applyWavetable(node.params, now, true);
+
+          audioOutputs.set(`${node.id}:out`, ampCvTarget);
+          cvTargets.set(`${node.id}:pitch`, { param: pitchConst.offset, baseScale: 1200 });
+          cvTargets.set(`${node.id}:pos`, { param: posCvConst.offset, baseScale: 1.0 });
+          cvTargets.set(`${node.id}:warp`, { param: warpCvConst.offset, baseScale: 1.0 });
+          cvTargets.set(`${node.id}:amp`, { param: ampCvTarget.gain, baseScale: 0.75 });
+
+          modParamTargets.set(`${node.id}:pitch`, { param: pitchConst.offset, baseScale: 1200 });
+          modParamTargets.set(`${node.id}:detune`, { param: pitchConst.offset, baseScale: 100 });
+          modParamTargets.set(`${node.id}:position`, { param: posModConst.offset, baseScale: 0.75 });
+          modParamTargets.set(`${node.id}:warpAmount`, { param: warpModConst.offset, baseScale: 0.75 });
+          modParamTargets.set(`${node.id}:subLevel`, { param: subModConst.offset, baseScale: 0.65 });
+          modParamTargets.set(`${node.id}:gain`, { param: levelGain.gain, baseScale: 0.8 });
+
+          nodeControllers.set(node.id, {
+            type: 'wavetableSynth',
+            updateParams: applyWavetable,
+            setPitchBend: (_semi, t) => applyWavetable({}, t),
+            onWavetableAssetChanged: (asset) => {
+              for (const unit of zoneUnits) {
+                if (unit.wavetableId === asset.id) {
+                  try {
+                    unit.worklet.port.postMessage({ type: 'setTable', frames: asset.frames });
+                  } catch {
+                    // ignore
+                  }
+                }
+              }
+            },
+          });
           break;
         }
 

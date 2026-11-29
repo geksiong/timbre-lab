@@ -237,6 +237,7 @@ const MODULE_ORDER: ModuleType[] = [
   'modalResonator',
   'blownPipe',
   'oscillator',
+  'wavetableSynth',
   'fmOperator',
   'subHarmonic',
   'noise',

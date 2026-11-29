@@ -41,6 +41,7 @@ const TYPE_SORT_WEIGHT: Record<string, number> = {
   blownPipe: 1,
   modalResonator: 2,
   oscillator: 3,
+  wavetableSynth: 3.5,
   fmOperator: 4,
   subHarmonic: 5,
   noise: 6,
