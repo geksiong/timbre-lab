@@ -10,6 +10,11 @@ import {
   Moon,
   RotateCcw,
   VolumeX,
+  Pencil,
+  FilePlus2,
+  Save,
+  Check,
+  X,
 } from 'lucide-react';
 import { ETHNIC_PRESETS } from './data/ethnicPresets';
 import { AMBIENT_PRESETS } from './data/ambientPresets';
@@ -355,6 +360,11 @@ export default function App() {
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [presetsModalOpen, setPresetsModalOpen] = useState(false);
+  const [editingPatchName, setEditingPatchName] = useState(false);
+  const [patchNameDraft, setPatchNameDraft] = useState('');
+  const [savePatchPromptOpen, setSavePatchPromptOpen] = useState(false);
+  const [savePatchNameDraft, setSavePatchNameDraft] = useState('');
+  const [savePatchAsNew, setSavePatchAsNew] = useState(false);
   const [fitTrigger, setFitTrigger] = useState(0);
   const [focusNodeTrigger, setFocusNodeTrigger] = useState<{ nodeId: string; seq: number } | null>(null);
   const patchbayViewportRef = useRef<PatchbayViewportState>({
@@ -397,6 +407,10 @@ export default function App() {
   const isDirty = useMemo(
     () => !arePatchesEquivalent(patch, baselinePatch),
     [patch, baselinePatch]
+  );
+  const isCurrentPatchSaved = useMemo(
+    () => savedPresets.some((p) => p.id === patch.id),
+    [savedPresets, patch.id]
   );
 
   const noticeTimerRef = useRef<number | null>(null);
@@ -695,6 +709,8 @@ export default function App() {
       setSelectedNodeId(cloned.nodes[0]?.id || null);
       setSelectedConnId(null);
       setFocusedModNodeId(null);
+      setEditingPatchName(false);
+      setSavePatchPromptOpen(false);
       setFitTrigger((v) => v + 1);
     },
     [engine]
@@ -1131,12 +1147,99 @@ export default function App() {
     [applyTrackedMutation, layoutMode]
   );
 
+  const handleNewPatch = useCallback(() => {
+    clearAuditionTimers();
+    setAuditioningPresetId(null);
+    tunePlayer.stop();
+    const oscNode = createDefaultNode('oscillator', 'osc1', { x: 80, y: 120 });
+    const envNode = createDefaultNode('envelope', 'env1', { x: 352, y: 120 });
+    const outNode = createDefaultNode('output', 'output', { x: 624, y: 120 });
+    const starterPatch: SynthPatch = {
+      schemaVersion: '1.0',
+      id: `custom-new-${Date.now().toString(36)}`,
+      name: 'Untitled Patch',
+      category: 'custom',
+      regionOrFamily: 'Custom Patch',
+      description: 'Clean starter oscillator, ADSR envelope, and master output.',
+      tags: ['custom'],
+      polyphony: 8,
+      glideMs: 0,
+      nodes: [oscNode, envNode, outNode],
+      connections: [
+        {
+          id: `conn_${Date.now().toString(36)}_1`,
+          fromNode: 'osc1',
+          fromPort: 'out',
+          toNode: 'env1',
+          toPort: 'in',
+          amount: 1.0,
+        },
+        {
+          id: `conn_${Date.now().toString(36)}_2`,
+          fromNode: 'env1',
+          fromPort: 'out',
+          toNode: 'output',
+          toPort: 'in',
+          amount: 1.0,
+        },
+      ],
+      macroLabels: { x: 'Timbre', y: 'Space' },
+      macroDefaults: { x: 0.5, y: 0.5 },
+    };
+    applyPatchSelection(starterPatch, true);
+    setPresetsModalOpen(false);
+    setActiveView('patchbay');
+    if (window.innerWidth < 1024) {
+      setMobileTab('patchbay');
+    }
+    showNotice('Started new patch');
+  }, [applyPatchSelection, clearAuditionTimers, showNotice, tunePlayer]);
+
+  const handleRenamePatch = useCallback(
+    (nextName: string) => {
+      const trimmed = nextName.trim();
+      if (!trimmed) return;
+      applyTrackedMutation((prev) => {
+        if (prev.name === trimmed) return null;
+        return {
+          ...prev,
+          name: trimmed,
+        };
+      });
+    },
+    [applyTrackedMutation]
+  );
+
   const handleSaveCurrentPatch = useCallback(
-    (name: string) => {
+    (name: string, asNew = false) => {
+      const resolved = name.trim() || patchRef.current.name.trim() || 'Custom Patch';
+      const existsInSaved = savedPresets.some((p) => p.id === patchRef.current.id);
+      if (!asNew && existsInSaved) {
+        const updatedPatch: SynthPatch = {
+          ...clonePatch(patchRef.current),
+          name: resolved,
+          category: 'custom',
+          regionOrFamily: patchRef.current.regionOrFamily || 'Custom User Patch',
+          updatedAt: new Date().toISOString(),
+        };
+        setSavedPresets((prev) =>
+          prev.map((p) => (p.id === updatedPatch.id ? updatedPatch : p))
+        );
+        patchRef.current = updatedPatch;
+        setPatch(updatedPatch);
+        setBaselinePatch(clonePatch(updatedPatch));
+        const emptyH = { past: [], future: [] };
+        historyRef.current = emptyH;
+        setHistory(emptyH);
+        setSavePatchPromptOpen(false);
+        showNotice(`Updated "${resolved}"`);
+        return;
+      }
+
       const customPatch: SynthPatch = {
         ...clonePatch(patchRef.current),
         id: `custom-${Date.now().toString(36)}`,
-        name,
+        name: resolved,
         category: 'custom',
         regionOrFamily: 'Custom User Patch',
         updatedAt: new Date().toISOString(),
@@ -1148,9 +1251,10 @@ export default function App() {
       const emptyH = { past: [], future: [] };
       historyRef.current = emptyH;
       setHistory(emptyH);
-      showNotice(`Saved "${name}" to browser library`);
+      setSavePatchPromptOpen(false);
+      showNotice(`Saved "${resolved}" to Saved presets`);
     },
-    [showNotice]
+    [savedPresets, showNotice]
   );
 
   const handleDeleteSavedPatch = useCallback((id: string) => {
@@ -1303,6 +1407,14 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
+        if (editingPatchName) {
+          setEditingPatchName(false);
+          return;
+        }
+        if (savePatchPromptOpen) {
+          setSavePatchPromptOpen(false);
+          return;
+        }
         if (presetsModalOpen) {
           setPresetsModalOpen(false);
           return;
@@ -1550,7 +1662,172 @@ export default function App() {
           />
         </div>
       ) : (
-      <div className="flex-1 min-h-0 flex overflow-hidden relative">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {/* Compact Workspace Patch Bar (New Patch, Inline Patch Name, Save Patch) */}
+        <div className="px-3 lg:px-4 py-1.5 bg-white dark:bg-[#0B0F17] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 shrink-0">
+              Patch
+            </span>
+            {editingPatchName ? (
+              <input
+                type="text"
+                value={patchNameDraft}
+                autoFocus
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setPatchNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleRenamePatch(patchNameDraft);
+                    setEditingPatchName(false);
+                  } else if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    setEditingPatchName(false);
+                  }
+                }}
+                onBlur={() => {
+                  handleRenamePatch(patchNameDraft);
+                  setEditingPatchName(false);
+                }}
+                aria-label="Edit patch name"
+                className="h-7 px-2 text-xs font-semibold rounded bg-slate-100 dark:bg-[#141A26] border border-amber-500/60 text-slate-900 dark:text-slate-100 outline-none w-48 sm:w-64"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setPatchNameDraft(patch.name);
+                  setEditingPatchName(true);
+                }}
+                title="Click to rename patch"
+                className="group inline-flex items-center gap-1.5 h-7 px-2 -ml-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-slate-100 transition-colors max-w-[210px] sm:max-w-[300px]"
+              >
+                <span className="truncate">{patch.name}</span>
+                <Pencil className="w-3 h-3 text-slate-400 group-hover:text-amber-600 dark:group-hover:text-amber-400 shrink-0" />
+              </button>
+            )}
+            <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
+              ·
+            </span>
+            <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
+              {patch.regionOrFamily || 'Custom Patch'}
+            </span>
+            {isDirty && (
+              <>
+                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-[11px] font-mono font-medium text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                  Edited
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRevertPatch}
+                  title="Revert changes back to last loaded or saved state"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Revert</span>
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleNewPatch}
+              title="Start a clean new patch"
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded text-xs font-medium bg-slate-100 dark:bg-[#141A26] hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <FilePlus2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <span>New Patch</span>
+            </button>
+
+            {savePatchPromptOpen ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSaveCurrentPatch(savePatchNameDraft, savePatchAsNew);
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  value={savePatchNameDraft}
+                  autoFocus
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setSavePatchNameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setSavePatchPromptOpen(false);
+                    }
+                  }}
+                  placeholder="Patch name..."
+                  aria-label="Save patch name"
+                  className="h-7 px-2 text-xs rounded bg-slate-100 dark:bg-[#141A26] border border-amber-500/60 text-slate-900 dark:text-slate-100 outline-none w-36 sm:w-48"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Save</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSavePatchPromptOpen(false)}
+                  aria-label="Cancel saving patch"
+                  className="inline-flex items-center justify-center h-7 w-7 rounded text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            ) : isCurrentPatchSaved ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleSaveCurrentPatch(patch.name, false)}
+                  title="Update this saved patch in your browser library"
+                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save Patch</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavePatchAsNew(true);
+                    setSavePatchNameDraft(`${patch.name} Copy`);
+                    setSavePatchPromptOpen(true);
+                  }}
+                  title="Save a separate copy to Saved presets"
+                  className="inline-flex items-center gap-1 h-7 px-2 rounded text-xs font-medium bg-slate-100 dark:bg-[#141A26] hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <span>Save As</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setSavePatchAsNew(true);
+                  setSavePatchNameDraft(patch.name);
+                  setSavePatchPromptOpen(true);
+                }}
+                title="Save current patch to Saved presets"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save Patch</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0 flex overflow-hidden relative">
         {/* Left Modules Sidebar (Desktop collapsible, Mobile tab) */}
         <div
           className={`${
@@ -1643,22 +1920,6 @@ export default function App() {
             />
           ) : (
             <>
-              {/* Active Patch Label */}
-              <div className="hidden lg:flex items-center gap-2 absolute bottom-3 left-3 z-20 bg-white/95 dark:bg-[#111622]/90 border border-slate-200 dark:border-slate-800 rounded-md px-3 py-1.5 text-xs shadow-xs dark:shadow-none pointer-events-none">
-                <span className="font-semibold text-slate-900 dark:text-slate-100 max-w-[260px] truncate">
-                  {patch.name}
-                </span>
-                {isDirty && (
-                  <span className="text-[10px] font-mono font-semibold text-amber-700 dark:text-amber-400">
-                    • Edited
-                  </span>
-                )}
-                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-                <span className="text-slate-600 dark:text-slate-400 truncate max-w-[190px]">
-                  {patch.regionOrFamily || 'Custom Patch'}
-                </span>
-              </div>
-
               <PatchbayCanvas
                 patch={patch}
                 selectedNodeId={selectedNodeId}
@@ -1796,6 +2057,7 @@ export default function App() {
             />
           </div>
         </div>
+      </div>
       </div>
       )}
 
@@ -2043,7 +2305,6 @@ export default function App() {
           onAuditionPreset={startPresetAudition}
           onStopAudition={handleStopAudition}
           onRevertPatch={handleRevertPatch}
-          onSaveCurrentPatch={handleSaveCurrentPatch}
           onDeleteSavedPatch={handleDeleteSavedPatch}
           onImportPatchJson={handleImportPatchJson}
           onPlayTune={handlePlayTune}

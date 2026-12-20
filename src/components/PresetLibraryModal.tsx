@@ -3,7 +3,6 @@ import {
   Search,
   Play,
   Square,
-  Save,
   Upload,
   Trash2,
   AudioLines,
@@ -34,7 +33,6 @@ interface PresetLibraryModalProps {
   onAuditionPreset: (patch: SynthPatch) => void;
   onStopAudition: () => void;
   onRevertPatch: () => void;
-  onSaveCurrentPatch: (name: string) => void;
   onDeleteSavedPatch: (id: string) => void;
   onImportPatchJson: (jsonText: string) => { ok: boolean; error?: string };
   onPlayTune: (tune: TuneSequence, loadSuggestedPreset?: boolean) => void;
@@ -60,7 +58,6 @@ export const PresetLibraryModal: React.FC<PresetLibraryModalProps> = ({
   onAuditionPreset,
   onStopAudition,
   onRevertPatch,
-  onSaveCurrentPatch,
   onDeleteSavedPatch,
   onImportPatchJson,
   onPlayTune,
@@ -72,8 +69,6 @@ export const PresetLibraryModal: React.FC<PresetLibraryModalProps> = ({
   const [search, setSearch] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [gmFamily, setGmFamily] = useState<PresetCategory | 'gm-all'>('gm-all');
-  const [saveOpen, setSaveOpen] = useState(false);
-  const [saveName, setSaveName] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -186,14 +181,6 @@ export const PresetLibraryModal: React.FC<PresetLibraryModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <button
-              type="button"
-              onClick={() => setSaveOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 hover:border-amber-500/70 text-slate-800 dark:text-slate-200 rounded-md transition-colors whitespace-nowrap"
-            >
-              <Save className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              <span>Save Patch</span>
-            </button>
 
             <button
               type="button"
@@ -315,35 +302,6 @@ export const PresetLibraryModal: React.FC<PresetLibraryModalProps> = ({
             </div>
           </div>
 
-          {saveOpen && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!saveName.trim()) return;
-                onSaveCurrentPatch(saveName.trim());
-                setSaveName('');
-                setSaveOpen(false);
-                setTab('saved');
-              }}
-              className="flex items-center gap-2 pt-1 max-w-md"
-            >
-              <input
-                type="text"
-                value={saveName}
-                onChange={(e) => setSaveName(e.target.value)}
-                placeholder="Custom patch name..."
-                autoFocus
-                className="flex-1 h-9 px-3 text-xs bg-white dark:bg-[#07090E] border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500"
-              />
-              <button
-                type="submit"
-                className="h-9 px-4 text-xs font-semibold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 whitespace-nowrap"
-              >
-                Save to Library
-              </button>
-            </form>
-          )}
-
           {importError && (
             <p className="text-xs text-rose-600 dark:text-rose-400">{importError}</p>
           )}
@@ -418,7 +376,7 @@ export const PresetLibraryModal: React.FC<PresetLibraryModalProps> = ({
               {favoritesOnly
                 ? 'No favorite presets yet. Click the star icon on any instrument to pin it here.'
                 : tab === 'saved'
-                  ? 'No custom presets saved yet. Click Save Patch above to store your current sound.'
+                  ? 'No custom presets saved yet. Use Save Patch in the studio bar to store your current sound.'
                   : 'No matching instruments found.'}
             </div>
           ) : (
