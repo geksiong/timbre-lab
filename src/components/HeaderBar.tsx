@@ -18,6 +18,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 }) => {
   const navItems: { id: StudioView; label: string }[] = [
     { id: 'patchbay', label: 'Patchbay' },
+    { id: 'presets', label: 'Presets' },
     { id: 'wavetables', label: 'Wavetables' },
     { id: 'modMatrix', label: 'Mod Matrix' },
     { id: 'guide', label: 'Guide' },

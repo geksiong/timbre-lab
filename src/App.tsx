@@ -48,7 +48,8 @@ import { ModMatrixPanel } from './components/ModMatrixPanel';
 import { NodeInspector } from './components/NodeInspector';
 import { PatchbayCanvas, PatchbayViewportState } from './components/PatchbayCanvas';
 import { PlayableKeyboard } from './components/PlayableKeyboard';
-import { PresetLibraryDrawer } from './components/PresetLibraryDrawer';
+import { ModuleLibrarySidebar } from './components/ModuleLibrarySidebar';
+import { PresetLibraryModal } from './components/PresetLibraryModal';
 import { SampleAnalyzerModal } from './components/SampleAnalyzerModal';
 import { WaveformScopes } from './components/WaveformScopes';
 import { WavetableStudio } from './components/WavetableStudio';
@@ -249,7 +250,7 @@ function sanitizePatch(raw: unknown, strictTypes = false): { patch: SynthPatch |
   return { patch };
 }
 
-type MobileTab = 'patchbay' | 'wavetables' | 'modMatrix' | 'presets' | 'inspector' | 'scopes' | 'guide' | 'about';
+type MobileTab = 'patchbay' | 'wavetables' | 'modMatrix' | 'modules' | 'inspector' | 'scopes' | 'guide' | 'about';
 
 export default function App() {
   const engineRef = useRef<SynthEngine | null>(null);
@@ -353,7 +354,9 @@ export default function App() {
     }
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [presetsModalOpen, setPresetsModalOpen] = useState(false);
   const [fitTrigger, setFitTrigger] = useState(0);
+  const [focusNodeTrigger, setFocusNodeTrigger] = useState<{ nodeId: string; seq: number } | null>(null);
   const patchbayViewportRef = useRef<PatchbayViewportState>({
     pan: { x: 24, y: 24 },
     zoom: 0.92,
@@ -1299,17 +1302,16 @@ export default function App() {
         }
       }
 
-      if (activeView === 'embed' || activeView === 'midi' || sampleAnalyzerOpen) {
-        return;
-      }
-
-      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        setShortcutsOpen((v) => !v);
-        return;
-      }
-
       if (e.key === 'Escape') {
+        if (presetsModalOpen) {
+          setPresetsModalOpen(false);
+          return;
+        }
+        if (activeView === 'embed' || activeView === 'midi') {
+          setActiveView('patchbay');
+          if (mobileTab === 'about' || mobileTab === 'guide') setMobileTab('patchbay');
+          return;
+        }
         if (shortcutsOpen) {
           setShortcutsOpen(false);
           return;
@@ -1317,6 +1319,16 @@ export default function App() {
         if (selectedConnId) {
           setSelectedConnId(null);
         }
+        return;
+      }
+
+      if (activeView === 'embed' || activeView === 'midi' || sampleAnalyzerOpen || presetsModalOpen) {
+        return;
+      }
+
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
         return;
       }
 
@@ -1354,6 +1366,8 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeView,
+    mobileTab,
+    presetsModalOpen,
     sampleAnalyzerOpen,
     shortcutsOpen,
     selectedConnId,
@@ -1367,11 +1381,13 @@ export default function App() {
   ]);
 
   const handleSelectNavView = (view: StudioView) => {
-    setActiveView(view);
     if (view === 'presets') {
-      setLeftDrawerOpen(true);
-      setMobileTab('presets');
-    } else if (view === 'wavetables') {
+      setPresetsModalOpen(true);
+      return;
+    }
+    setPresetsModalOpen(false);
+    setActiveView(view);
+    if (view === 'wavetables') {
       setMobileTab('wavetables');
     } else if (view === 'modMatrix') {
       setMobileTab('modMatrix');
@@ -1384,11 +1400,31 @@ export default function App() {
     }
   };
 
+  const handleAddModuleFromSidebar = useCallback(
+    (type: ModuleType) => {
+      const vp = patchbayViewportRef.current;
+      const cx = (-vp.pan.x + 280) / vp.zoom;
+      const cy = (-vp.pan.y + 160) / vp.zoom;
+      const count = patchRef.current.nodes.length;
+      handleAddNode(type, {
+        x: Math.round((cx + (count % 4) * 32) / 8) * 8,
+        y: Math.round((cy + (count % 3) * 32) / 8) * 8,
+      });
+      if (activeView !== 'patchbay') {
+        setActiveView('patchbay');
+      }
+      if (window.innerWidth < 1024) {
+        setMobileTab('patchbay');
+      }
+    },
+    [activeView, handleAddNode]
+  );
+
   return (
     <div className="h-dvh w-full bg-[#F4F6FA] dark:bg-[#07090E] text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden">
       {/* Strict 3-Zone Top Bar */}
       <HeaderBar
-        activeView={activeView}
+        activeView={presetsModalOpen ? 'presets' : activeView}
         onSelectView={handleSelectNavView}
         onExportJson={handleExportJson}
         patchName={patch.name}
@@ -1399,10 +1435,10 @@ export default function App() {
         {(
           [
             { id: 'patchbay', label: 'Patchbay' },
+            { id: 'modules', label: 'Modules' },
             { id: 'wavetables', label: 'Wavetables' },
             { id: 'modMatrix', label: 'Mod Matrix' },
             { id: 'guide', label: 'Guide' },
-            { id: 'presets', label: 'Presets' },
             { id: 'inspector', label: 'Inspector' },
             { id: 'scopes', label: 'Scopes' },
             { id: 'about', label: 'About' },
@@ -1412,6 +1448,7 @@ export default function App() {
             key={t.id}
             type="button"
             onClick={() => {
+              setPresetsModalOpen(false);
               setMobileTab(t.id);
               setActiveView(
                 t.id === 'wavetables'
@@ -1426,7 +1463,7 @@ export default function App() {
               );
             }}
             className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 min-h-[36px] ${
-              mobileTab === t.id && activeView !== 'embed'
+              mobileTab === t.id && !presetsModalOpen && activeView !== 'embed'
                 ? 'bg-slate-200 dark:bg-slate-800 text-amber-800 dark:text-amber-400'
                 : 'text-slate-600 dark:text-slate-400'
             }`}
@@ -1434,6 +1471,15 @@ export default function App() {
             {t.label}
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setPresetsModalOpen(true)}
+          className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 min-h-[36px] ${
+            presetsModalOpen ? 'bg-slate-200 dark:bg-slate-800 text-amber-800 dark:text-amber-400' : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          Presets
+        </button>
         <button
           type="button"
           onClick={() => setActiveView('embed')}
@@ -1495,9 +1541,7 @@ export default function App() {
               setMobileTab('modMatrix');
             }}
             onOpenPresets={() => {
-              setActiveView('patchbay');
-              setLeftDrawerOpen(true);
-              setMobileTab('presets');
+              setPresetsModalOpen(true);
             }}
             onOpenGuide={() => {
               setActiveView('guide');
@@ -1507,37 +1551,32 @@ export default function App() {
         </div>
       ) : (
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
-        {/* Left Preset & Tune Drawer (Desktop collapsible, Mobile tab) */}
+        {/* Left Modules Sidebar (Desktop collapsible, Mobile tab) */}
         <div
           className={`${
-            mobileTab === 'presets' ? 'flex w-full' : 'hidden'
+            mobileTab === 'modules' ? 'flex w-full' : 'hidden'
           } lg:flex ${
             leftDrawerOpen ? 'lg:w-[276px]' : 'lg:w-0 lg:overflow-hidden lg:border-r-0'
           } shrink-0 h-full transition-all duration-150`}
         >
           <div className="w-full lg:w-[276px] h-full">
-            <PresetLibraryDrawer
-              ethnicPresets={ETHNIC_PRESETS}
-              ambientPresets={ambientAndWavetablePresets}
-              gmPresets={GM_PRESETS}
-              savedPresets={savedPresets}
-              tunes={TEST_TUNES}
-              activePatchId={patch.id}
-              tuneState={tuneState}
-              favoriteIds={favoriteIds}
-              auditioningPresetId={auditioningPresetId}
-              isDirty={isDirty}
-              onSelectPatch={handleSelectPatch}
-              onToggleFavorite={handleToggleFavorite}
-              onAuditionPreset={startPresetAudition}
-              onStopAudition={handleStopAudition}
-              onRevertPatch={handleRevertPatch}
-              onSaveCurrentPatch={handleSaveCurrentPatch}
-              onDeleteSavedPatch={handleDeleteSavedPatch}
-              onImportPatchJson={handleImportPatchJson}
-              onPlayTune={handlePlayTune}
-              onStopTune={() => tunePlayer.stop()}
-              onOpenSampleAnalyzer={() => setSampleAnalyzerOpen(true)}
+            <ModuleLibrarySidebar
+              patch={patch}
+              selectedNodeId={selectedNodeId}
+              onAddModule={handleAddModuleFromSidebar}
+              onSelectNode={(id) => {
+                setSelectedNodeId(id);
+                setSelectedConnId(null);
+              }}
+              onFocusNode={(id) => {
+                setSelectedNodeId(id);
+                setSelectedConnId(null);
+                setFocusNodeTrigger((prev) => ({ nodeId: id, seq: (prev?.seq ?? 0) + 1 }));
+                if (activeView !== 'patchbay') setActiveView('patchbay');
+                if (window.innerWidth < 1024) setMobileTab('patchbay');
+              }}
+              onToggleBypass={handleToggleBypass}
+              onDeleteNode={handleDeleteNode}
               onCollapse={() => setLeftDrawerOpen(false)}
             />
           </div>
@@ -1548,12 +1587,12 @@ export default function App() {
           <button
             type="button"
             onClick={() => setLeftDrawerOpen(true)}
-            title="Expand Library & Tunes sidebar"
+            title="Expand Modules sidebar"
             className="hidden lg:flex w-7 shrink-0 h-full bg-white dark:bg-[#0B0F17] hover:bg-slate-50 dark:hover:bg-[#111622] border-r border-slate-200 dark:border-slate-800 flex-col items-center py-3 gap-2 text-slate-500 dark:text-slate-400 hover:text-amber-700 dark:hover:text-amber-400 transition-colors"
           >
             <PanelLeftOpen className="w-3.5 h-3.5 shrink-0" />
             <span className="text-[10px] font-semibold uppercase tracking-widest [writing-mode:vertical-rl] rotate-180 select-none">
-              Presets
+              Modules
             </span>
           </button>
         )}
@@ -1631,6 +1670,7 @@ export default function App() {
                 undoCount={history.past.length}
                 redoCount={history.future.length}
                 fitTrigger={fitTrigger}
+                focusNodeTrigger={focusNodeTrigger}
                 viewportRef={patchbayViewportRef}
                 showOnboarding={showOnboarding}
                 shortcutsOpen={shortcutsOpen}
@@ -1978,6 +2018,39 @@ export default function App() {
           <SlidersHorizontal className="w-3.5 h-3.5" />
           <span>{statusNotice}</span>
         </div>
+      )}
+
+      {/* Instrument Presets & Tunes Modal */}
+      {presetsModalOpen && (
+        <PresetLibraryModal
+          ethnicPresets={ETHNIC_PRESETS}
+          ambientPresets={ambientAndWavetablePresets}
+          gmPresets={GM_PRESETS}
+          savedPresets={savedPresets}
+          tunes={TEST_TUNES}
+          activePatchId={patch.id}
+          activePatchName={patch.name}
+          tuneState={tuneState}
+          favoriteIds={favoriteIds}
+          auditioningPresetId={auditioningPresetId}
+          isDirty={isDirty}
+          onSelectPatch={(selected) => {
+            handleSelectPatch(selected);
+            setActiveView('patchbay');
+            setMobileTab('patchbay');
+          }}
+          onToggleFavorite={handleToggleFavorite}
+          onAuditionPreset={startPresetAudition}
+          onStopAudition={handleStopAudition}
+          onRevertPatch={handleRevertPatch}
+          onSaveCurrentPatch={handleSaveCurrentPatch}
+          onDeleteSavedPatch={handleDeleteSavedPatch}
+          onImportPatchJson={handleImportPatchJson}
+          onPlayTune={handlePlayTune}
+          onStopTune={() => tunePlayer.stop()}
+          onOpenSampleAnalyzer={() => setSampleAnalyzerOpen(true)}
+          onClose={() => setPresetsModalOpen(false)}
+        />
       )}
 
       {/* Embeddable JS Library & Live MIDI Tester Modal */}

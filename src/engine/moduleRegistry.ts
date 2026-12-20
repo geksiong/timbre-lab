@@ -24,6 +24,40 @@ export const ADDABLE_CATEGORY_ORDER: ModuleCategory[] = [
   'utility',
 ];
 
+export const ADDABLE_MODULE_TYPES: ModuleType[] = [
+  'oscillator',
+  'wavetableSynth',
+  'fmOperator',
+  'physicalString',
+  'modalResonator',
+  'blownPipe',
+  'subHarmonic',
+  'noise',
+  'combFilter',
+  'filter',
+  'parametricEq',
+  'formantFilter',
+  'shaper',
+  'wavefolder',
+  'ringMod',
+  'bitcrusher',
+  'crossfader',
+  'chorus',
+  'phaser',
+  'granularCloud',
+  'envelope',
+  'lfo',
+  'sampleHold',
+  'slopeEnv',
+  'stepSequencer',
+  'envFollower',
+  'quantizer',
+  'cvUtility',
+  'delay',
+  'reverb',
+  'busCompressor',
+];
+
 export function isCyanModuleCategory(category: ModuleCategory): boolean {
   return MODULE_CATEGORY_META[category]?.accent === 'cyan';
 }

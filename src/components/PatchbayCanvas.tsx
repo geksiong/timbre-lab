@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   ADDABLE_CATEGORY_ORDER,
+  ADDABLE_MODULE_TYPES,
   MODULE_CATEGORY_META,
   MODULE_REGISTRY,
   isCyanModuleCategory,
@@ -36,6 +37,7 @@ import { formatCarrierSummary, isAlternativeCarrierWaveform } from '../engine/ca
 import { computePatchModulationSummary } from '../engine/modulationSummary';
 import { parseZones } from '../engine/wavetableEngine';
 import { ModuleType, PortSpec, SynthConnection, SynthNode, SynthPatch } from '../engine/types';
+import { MODULE_DRAG_MIME } from './ModuleLibrarySidebar';
 import { PrecisionSlider } from './PrecisionSlider';
 
 export interface PatchbayViewportState {
@@ -55,6 +57,7 @@ interface PatchbayCanvasProps {
   undoCount: number;
   redoCount: number;
   fitTrigger?: number;
+  focusNodeTrigger?: { nodeId: string; seq: number } | null;
   viewportRef?: React.MutableRefObject<PatchbayViewportState>;
   showOnboarding?: boolean;
   shortcutsOpen?: boolean;
@@ -352,6 +355,7 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
   undoCount,
   redoCount,
   fitTrigger = 0,
+  focusNodeTrigger = null,
   viewportRef,
   showOnboarding = false,
   shortcutsOpen = false,
@@ -518,6 +522,22 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
     });
     return () => window.cancelAnimationFrame(raf);
   }, [fitTrigger, viewportRef]);
+
+  useEffect(() => {
+    if (!focusNodeTrigger || !containerRef.current) return;
+    const targetNode = patch.nodes.find((n) => n.id === focusNodeTrigger.nodeId);
+    if (!targetNode) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    if (rect.width < 16 || rect.height < 16) return;
+    const nodeH = getNodeHeight(targetNode);
+    const centerX = targetNode.position.x + NODE_WIDTH / 2;
+    const centerY = targetNode.position.y + nodeH / 2;
+    setPan({
+      x: rect.width / 2 - centerX * zoom,
+      y: rect.height / 2 - centerY * zoom,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNodeTrigger]);
 
   // Clear pending wire on Escape
   useEffect(() => {
@@ -712,39 +732,25 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
     return { fLabel, tLabel };
   }, [selectedConn, nodeById]);
 
-  const moduleChoices: ModuleType[] = [
-    'oscillator',
-    'wavetableSynth',
-    'fmOperator',
-    'physicalString',
-    'modalResonator',
-    'blownPipe',
-    'subHarmonic',
-    'noise',
-    'combFilter',
-    'filter',
-    'parametricEq',
-    'formantFilter',
-    'shaper',
-    'wavefolder',
-    'ringMod',
-    'bitcrusher',
-    'crossfader',
-    'chorus',
-    'phaser',
-    'granularCloud',
-    'envelope',
-    'lfo',
-    'sampleHold',
-    'slopeEnv',
-    'stepSequencer',
-    'envFollower',
-    'quantizer',
-    'cvUtility',
-    'delay',
-    'reverb',
-    'busCompressor',
-  ];
+  const moduleChoices: ModuleType[] = ADDABLE_MODULE_TYPES;
+
+  const handleCanvasDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer.types.includes(MODULE_DRAG_MIME)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  };
+
+  const handleCanvasDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    const rawType = e.dataTransfer.getData(MODULE_DRAG_MIME) as ModuleType;
+    if (!rawType || !(rawType in MODULE_REGISTRY) || rawType === 'output') return;
+    e.preventDefault();
+    const pt = clientToGraph(e.clientX, e.clientY);
+    onAddNode(rawType, {
+      x: Math.round((pt.x - NODE_WIDTH / 2) / 8) * 8,
+      y: Math.round((pt.y - 32) / 8) * 8,
+    });
+  };
 
   return (
     <div
@@ -754,6 +760,8 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
       onPointerMove={handleCanvasPointerMove}
       onPointerUp={handleCanvasPointerUp}
       onWheel={handleWheel}
+      onDragOver={handleCanvasDragOver}
+      onDrop={handleCanvasDrop}
       className="relative flex-1 h-full patchbay-grid overflow-hidden select-none touch-none"
     >
       {/* Top-Left Toolbar */}
@@ -986,7 +994,7 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
         <div className="absolute bottom-14 left-3 right-3 lg:left-auto lg:right-3 lg:max-w-xl z-20 px-3.5 py-2.5 bg-white/95 dark:bg-[#111622]/95 border border-cyan-600/40 dark:border-cyan-500/40 rounded-lg shadow-md flex items-center justify-between gap-3 text-xs">
           <div className="text-slate-700 dark:text-slate-300 leading-snug">
             <span className="font-semibold text-slate-900 dark:text-slate-100">Quick Start: </span>
-            <span>1. Audition a preset on the left</span>
+            <span>1. Pick a preset from Presets above or add modules on the left</span>
             <span className="mx-1.5 text-slate-400">·</span>
             <span>2. Play keys or sweep Macro XY below</span>
             <span className="mx-1.5 text-slate-400">·</span>
