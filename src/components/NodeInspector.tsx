@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Trash2,
   Power,
@@ -11,6 +11,7 @@ import {
   Sliders,
   ArrowUpRight,
   AudioWaveform,
+  Pencil,
 } from 'lucide-react';
 import {
   MODULE_CATEGORY_META,
@@ -54,6 +55,7 @@ interface NodeInspectorProps {
   onToggleBypass: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
   onDuplicateNode: (nodeId: string) => void;
+  onRenameNode?: (nodeId: string, label: string) => void;
   onUpdateConnectionAmount: (connId: string, amount: number, recordHistory?: boolean) => void;
   onDeleteConnection: (connId: string) => void;
   onUpdatePatchMeta: (
@@ -180,6 +182,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onToggleBypass,
   onDeleteNode,
   onDuplicateNode,
+  onRenameNode,
   onUpdateConnectionAmount,
   onDeleteConnection,
   onUpdatePatchMeta,
@@ -192,8 +195,14 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 }) => {
   const [guideExpanded, setGuideExpanded] = useState(false);
   const [localAdvancedOpen, setLocalAdvancedOpen] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
   const selectedNode: SynthNode | undefined = patch.nodes.find((n) => n.id === selectedNodeId);
   const def = selectedNode ? MODULE_REGISTRY[selectedNode.type] : null;
+
+  useEffect(() => {
+    setEditingName(false);
+  }, [selectedNodeId, patch.id]);
 
   const modSummary = useMemo(() => {
     if (!selectedNode) return null;
@@ -254,10 +263,62 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   return (
     <aside className="h-full bg-white dark:bg-[#111622] border-l border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
-            {selectedNode ? selectedNode.label || def?.label : 'Patch Properties'}
-          </h2>
+        <div className="min-w-0 flex-1">
+          {selectedNode && def ? (
+            editingName ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onRenameNode?.(selectedNode.id, nameDraft);
+                  setEditingName(false);
+                }}
+              >
+                <input
+                  type="text"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onBlur={() => {
+                    onRenameNode?.(selectedNode.id, nameDraft);
+                    setEditingName(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setEditingName(false);
+                    }
+                  }}
+                  autoFocus
+                  onFocus={(e) => e.currentTarget.select()}
+                  maxLength={48}
+                  aria-label="Module name"
+                  placeholder={def.label}
+                  className="w-full h-7 px-2 text-sm font-semibold bg-slate-50 dark:bg-[#0B0F17] border border-amber-500 rounded text-slate-900 dark:text-slate-100 focus:outline-none"
+                />
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!onRenameNode) return;
+                  setNameDraft(selectedNode.label || def.label);
+                  setEditingName(true);
+                }}
+                title={onRenameNode ? 'Click to rename module' : undefined}
+                className="group inline-flex items-center gap-1.5 max-w-full text-left rounded focus-visible:outline-2 focus-visible:outline-amber-500"
+              >
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-amber-700 dark:group-hover:text-amber-300 leading-snug truncate transition-colors">
+                  {selectedNode.label || def.label}
+                </h2>
+                {onRenameNode && (
+                  <Pencil className="w-3 h-3 shrink-0 text-slate-400 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors" />
+                )}
+              </button>
+            )
+          ) : (
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+              Patch Properties
+            </h2>
+          )}
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {selectedNode && def
               ? `${MODULE_CATEGORY_META[def.category].label.toUpperCase()} · ${selectedNode.type}`

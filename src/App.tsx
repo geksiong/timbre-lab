@@ -840,6 +840,26 @@ export default function App() {
     [applyTrackedMutation]
   );
 
+  const handleRenameNode = useCallback(
+    (nodeId: string, nextLabel: string) => {
+      const trimmed = nextLabel.trim();
+      applyTrackedMutation((prev) => {
+        const target = prev.nodes.find((n) => n.id === nodeId);
+        if (!target) return null;
+        const fallback = MODULE_REGISTRY[target.type]?.label || target.type;
+        const resolvedLabel = trimmed.length > 0 ? trimmed : fallback;
+        if ((target.label || fallback) === resolvedLabel) return null;
+        return {
+          ...prev,
+          nodes: prev.nodes.map((n) =>
+            n.id === nodeId ? { ...n, label: resolvedLabel } : n
+          ),
+        };
+      });
+    },
+    [applyTrackedMutation]
+  );
+
   const handleAddConnection = useCallback(
     (fromNode: string, fromPort: string, toNode: string, toPort: string) => {
       let blockedCycle = false;
@@ -1635,6 +1655,7 @@ export default function App() {
                 onAddNode={handleAddNode}
                 onToggleBypass={handleToggleBypass}
                 onDuplicateNode={handleDuplicateNode}
+                onRenameNode={handleRenameNode}
                 onDeleteNode={handleDeleteNode}
                 onInspectModulation={handleInspectModulation}
                 onAddConnection={handleAddConnection}
@@ -1720,6 +1741,7 @@ export default function App() {
               onToggleBypass={handleToggleBypass}
               onDeleteNode={handleDeleteNode}
               onDuplicateNode={handleDuplicateNode}
+              onRenameNode={handleRenameNode}
               onUpdateConnectionAmount={handleUpdateConnectionAmount}
               onDeleteConnection={handleDeleteConnection}
               onUpdatePatchMeta={(updates) =>

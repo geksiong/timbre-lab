@@ -15,6 +15,7 @@ import {
   Trash2,
   Keyboard,
   SlidersHorizontal,
+  Pencil,
 } from 'lucide-react';
 import {
   ADDABLE_CATEGORY_ORDER,
@@ -68,6 +69,7 @@ interface PatchbayCanvasProps {
   onAddNode: (type: ModuleType, position: { x: number; y: number }) => void;
   onToggleBypass: (nodeId: string) => void;
   onDuplicateNode: (nodeId: string) => void;
+  onRenameNode?: (nodeId: string, label: string) => void;
   onDeleteNode: (nodeId: string) => void;
   onInspectModulation?: (nodeId: string) => void;
   onAddConnection: (fromNode: string, fromPort: string, toNode: string, toPort: string) => void;
@@ -364,6 +366,7 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
   onAddNode,
   onToggleBypass,
   onDuplicateNode,
+  onRenameNode,
   onDeleteNode,
   onInspectModulation,
   onAddConnection,
@@ -386,7 +389,13 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
   const [addMenuQuery, setAddMenuQuery] = useState('');
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<string | null>(null);
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editingLabelDraft, setEditingLabelDraft] = useState('');
   const pendingFitRef = useRef(false);
+
+  useEffect(() => {
+    setEditingNodeId(null);
+  }, [patch.id]);
 
   useEffect(() => {
     if (viewportRef) {
@@ -1392,12 +1401,25 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
                 node.bypassed ? 'opacity-50' : isUnrelatedDuringFocus ? 'opacity-70' : ''
               } ${cardBorderClass}`}
             >
-              {/* Floating Micro-Action Bar above Selected Non-Output Node */}
+              {/* Floating Micro-Action Bar above Selected Node */}
               {isSelected && !pendingWire && (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
                   className="absolute -top-8 left-0 flex items-center gap-1 bg-white dark:bg-[#111622] border border-slate-300 dark:border-slate-700 rounded-md px-1.5 py-0.5 shadow-md z-30"
                 >
+                  {onRenameNode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingNodeId(node.id);
+                        setEditingLabelDraft(node.label || def.label);
+                      }}
+                      title="Rename module (Double-click title)"
+                      className="p-1 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                  )}
                   {node.type !== 'output' && (
                     <>
                       <button
@@ -1450,6 +1472,7 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   onSelectNode(node.id);
+                  if (editingNodeId === node.id) return;
                   onDragStartHistory?.();
                   dragNodeRef.current = {
                     nodeId: node.id,
@@ -1462,11 +1485,55 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
                 }}
                 className={`h-[36px] px-3 border-b rounded-t-lg flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing ${headerBgClass}`}
               >
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
                   <span className={`w-2.5 h-2.5 rounded-xs shrink-0 ${headerDotClass}`} />
-                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
-                    {node.label || def.label}
-                  </span>
+                  {editingNodeId === node.id ? (
+                    <form
+                      className="flex-1 min-w-0"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        onRenameNode?.(node.id, editingLabelDraft);
+                        setEditingNodeId(null);
+                      }}
+                    >
+                      <input
+                        type="text"
+                        value={editingLabelDraft}
+                        onChange={(e) => setEditingLabelDraft(e.target.value)}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onBlur={() => {
+                          onRenameNode?.(node.id, editingLabelDraft);
+                          setEditingNodeId(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            setEditingNodeId(null);
+                          }
+                        }}
+                        autoFocus
+                        onFocus={(e) => e.currentTarget.select()}
+                        maxLength={48}
+                        aria-label="Module name"
+                        placeholder={def.label}
+                        className="w-full h-6 px-1.5 text-xs font-semibold bg-white dark:bg-[#0B0F17] border border-amber-500 rounded text-slate-900 dark:text-slate-100 focus:outline-none"
+                      />
+                    </form>
+                  ) : (
+                    <span
+                      onDoubleClick={(e) => {
+                        if (!onRenameNode) return;
+                        e.stopPropagation();
+                        dragNodeRef.current = null;
+                        setEditingNodeId(node.id);
+                        setEditingLabelDraft(node.label || def.label);
+                      }}
+                      title={onRenameNode ? 'Double-click to rename module' : undefined}
+                      className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap truncate"
+                    >
+                      {node.label || def.label}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {roleTag && (
