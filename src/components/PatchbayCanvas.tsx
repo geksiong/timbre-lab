@@ -37,6 +37,12 @@ import { parseZones } from '../engine/wavetableEngine';
 import { ModuleType, PortSpec, SynthConnection, SynthNode, SynthPatch } from '../engine/types';
 import { PrecisionSlider } from './PrecisionSlider';
 
+export interface PatchbayViewportState {
+  pan: { x: number; y: number };
+  zoom: number;
+  appliedFitTrigger: number | null;
+}
+
 interface PatchbayCanvasProps {
   patch: SynthPatch;
   selectedNodeId: string | null;
@@ -48,6 +54,7 @@ interface PatchbayCanvasProps {
   undoCount: number;
   redoCount: number;
   fitTrigger?: number;
+  viewportRef?: React.MutableRefObject<PatchbayViewportState>;
   showOnboarding?: boolean;
   shortcutsOpen?: boolean;
   onToggleShortcuts?: () => void;
@@ -343,6 +350,7 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
   undoCount,
   redoCount,
   fitTrigger = 0,
+  viewportRef,
   showOnboarding = false,
   shortcutsOpen = false,
   onToggleShortcuts,
@@ -368,13 +376,24 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
   theme = 'light',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [pan, setPan] = useState({ x: 24, y: 24 });
-  const [zoom, setZoom] = useState(0.92);
+  const [pan, setPan] = useState<{ x: number; y: number }>(
+    () => viewportRef?.current.pan ?? { x: 24, y: 24 }
+  );
+  const [zoom, setZoom] = useState<number>(
+    () => viewportRef?.current.zoom ?? 0.92
+  );
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [addMenuQuery, setAddMenuQuery] = useState('');
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<string | null>(null);
   const pendingFitRef = useRef(false);
+
+  useEffect(() => {
+    if (viewportRef) {
+      viewportRef.current.pan = pan;
+      viewportRef.current.zoom = zoom;
+    }
+  }, [pan, zoom, viewportRef]);
 
   // Pending tap-to-connect or drag-to-connect source/target port (bidirectional)
   const [pendingWire, setPendingWire] = useState<{
@@ -436,6 +455,7 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
   const handleFitView = useCallback(() => {
     if (!containerRef.current || patch.nodes.length === 0) return;
     const rect = containerRef.current.getBoundingClientRect();
+    if (rect.width < 16 || rect.height < 16) return;
     let minX = Infinity,
       minY = Infinity,
       maxX = -Infinity,
@@ -455,29 +475,40 @@ export const PatchbayCanvas: React.FC<PatchbayCanvasProps> = ({
       0.42,
       Math.min(1.08, Math.min(rect.width / contentW, rect.height / contentH))
     );
-    setZoom(nextZoom);
-    setPan({
+    const nextPan = {
       x: (rect.width - (maxX - minX) * nextZoom) / 2 - minX * nextZoom,
       y: Math.max(48, (rect.height - (maxY - minY) * nextZoom) / 2) - minY * nextZoom,
-    });
-  }, [patch.nodes]);
+    };
+    setZoom(nextZoom);
+    setPan(nextPan);
+    if (viewportRef) {
+      viewportRef.current.pan = nextPan;
+      viewportRef.current.zoom = nextZoom;
+      viewportRef.current.appliedFitTrigger = fitTrigger;
+    }
+  }, [patch.nodes, viewportRef, fitTrigger]);
+
+  const handleFitViewRef = useRef(handleFitView);
+  handleFitViewRef.current = handleFitView;
 
   useEffect(() => {
     if (!pendingFitRef.current) return;
     pendingFitRef.current = false;
     const raf = window.requestAnimationFrame(() => {
-      handleFitView();
+      handleFitViewRef.current();
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [patch.nodes, handleFitView]);
+  }, [patch.nodes]);
 
   useEffect(() => {
+    if (viewportRef && viewportRef.current.appliedFitTrigger === fitTrigger) {
+      return;
+    }
     const raf = window.requestAnimationFrame(() => {
-      handleFitView();
+      handleFitViewRef.current();
     });
     return () => window.cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitTrigger]);
+  }, [fitTrigger, viewportRef]);
 
   // Clear pending wire on Escape
   useEffect(() => {

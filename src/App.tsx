@@ -46,7 +46,7 @@ import { MidiAndTransportBar } from './components/MidiAndTransportBar';
 import { MidiSetupModal } from './components/MidiSetupModal';
 import { ModMatrixPanel } from './components/ModMatrixPanel';
 import { NodeInspector } from './components/NodeInspector';
-import { PatchbayCanvas } from './components/PatchbayCanvas';
+import { PatchbayCanvas, PatchbayViewportState } from './components/PatchbayCanvas';
 import { PlayableKeyboard } from './components/PlayableKeyboard';
 import { PresetLibraryDrawer } from './components/PresetLibraryDrawer';
 import { SampleAnalyzerModal } from './components/SampleAnalyzerModal';
@@ -354,6 +354,11 @@ export default function App() {
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [fitTrigger, setFitTrigger] = useState(0);
+  const patchbayViewportRef = useRef<PatchbayViewportState>({
+    pan: { x: 24, y: 24 },
+    zoom: 0.92,
+    appliedFitTrigger: null,
+  });
   const [auditioningPresetId, setAuditioningPresetId] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -1606,6 +1611,7 @@ export default function App() {
                 undoCount={history.past.length}
                 redoCount={history.future.length}
                 fitTrigger={fitTrigger}
+                viewportRef={patchbayViewportRef}
                 showOnboarding={showOnboarding}
                 shortcutsOpen={shortcutsOpen}
                 onToggleShortcuts={() => setShortcutsOpen((v) => !v)}
