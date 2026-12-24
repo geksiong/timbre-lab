@@ -367,7 +367,7 @@ export function computeCarrierPreviewSamples(
 
 /**
  * Pure ES5/ES6 AudioWorkletProcessor script (no backticks or template interpolation)
- * shared identically by SynthEngine.ts and standaloneExporter.ts.
+ * used by SynthEngine.ts.
  */
 export const ALTERNATIVE_CARRIER_WORKLET_CODE = `
 function getSharedCarrierWavetables() {

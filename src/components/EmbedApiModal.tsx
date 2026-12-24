@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Check, Download, Play, Send, X } from 'lucide-react';
-import { generateStandaloneEngineSource } from '../engine/standaloneExporter';
+import { whyNotExportable } from '../engine/patchCheck';
 import { SynthEngine } from '../engine/SynthEngine';
 import { MidiActivityEvent, SynthPatch } from '../engine/types';
 
@@ -26,10 +26,25 @@ export const EmbedApiModal: React.FC<EmbedApiModalProps> = ({
   const [rawMidiInput, setRawMidiInput] = useState('0x90, 60, 110');
   const [jsonEditorText, setJsonEditorText] = useState(() => JSON.stringify(patch, null, 2));
   const [jsonStatus, setJsonStatus] = useState<string | null>(null);
+  const [exportProblem, setExportProblem] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setJsonEditorText(JSON.stringify(patch, null, 2));
+  }, [patch]);
+
+  useEffect(() => {
+    let current = true;
+    const timer = window.setTimeout(() => {
+      whyNotExportable(patch).then(
+        (problem) => current && setExportProblem(problem),
+        () => undefined // no audio here, so nothing can be said about the patch
+      );
+    }, 300);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
   }, [patch]);
 
   useEffect(() => {
@@ -72,15 +87,15 @@ const synth = new TimbreLabSynth({
   onProgramChange: (program) => console.log('GM Program:', program),
 });
 
-await synth.init();
 synth.loadPatch(patch);
+await synth.init(); // after a click or key press, as browsers require
 
 // Drive directly from a MIDI player or Web MIDI device:
 synth.handleMidiMessage([0x90, 60, 110]); // Note On (C4, vel 110)
 setTimeout(() => synth.handleMidiMessage([0x80, 60, 0]), 600);`;
 
-  const handleDownloadEngine = () => {
-    const code = generateStandaloneEngineSource();
+  const handleDownloadEngine = async () => {
+    const { default: code } = await import('virtual:timbre-lab-engine');
     const blob = new Blob([code], { type: 'text/javascript;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -142,7 +157,7 @@ setTimeout(() => synth.handleMidiMessage([0x80, 60, 0]), 600);`;
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={handleDownloadEngine}
+            onClick={() => void handleDownloadEngine()}
             className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold bg-cyan-500/15 border border-cyan-500/50 text-cyan-800 dark:text-cyan-300 hover:bg-cyan-500/25 rounded-md whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
@@ -167,6 +182,15 @@ setTimeout(() => synth.handleMidiMessage([0x80, 60, 0]), 600);`;
           )}
         </div>
       </div>
+
+      {exportProblem && (
+        <div
+          role="alert"
+          className="px-5 py-2.5 text-xs bg-amber-500/15 border-b border-amber-500/50 text-amber-900 dark:text-amber-200 shrink-0"
+        >
+          The downloaded engine cannot play this patch: {exportProblem}
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Column 1: ES Module Integration & Live MIDI Command Tester */}
