@@ -304,7 +304,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'combFilter',
         label: 'Dragon Pond Cavity',
         position: { x: 320, y: 90 },
-        params: { mode: 'feedback', keyTrack: false, ratio: 0.5, delayMs: 4.5, feedback: 0.48, damping: 0.56, mix: 0.42 },
+        params: { mode: 'feedback', keyTrack: false, ratio: 0.5, delayMs: 4.5, feedback: 0.3, damping: 0.56, mix: 0.42 },
       },
       {
         id: 'eq1',
@@ -1221,7 +1221,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'combFilter',
         label: 'Square Dou Chamber',
         position: { x: 310, y: 80 },
-        params: { mode: 'bipolar', keyTrack: false, ratio: 0.2, delayMs: 2.6, feedback: -0.42, damping: 0.48, mix: 0.36 },
+        params: { mode: 'bipolar', keyTrack: false, ratio: 0.2, delayMs: 2.6, feedback: -0.26, damping: 0.48, mix: 0.36 },
       },
       {
         id: 'eq1',
@@ -1330,7 +1330,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'combFilter',
         label: 'Jawari Bridge Dispersion',
         position: { x: 320, y: 90 },
-        params: { mode: 'feedback', keyTrack: true, ratio: 0.5, delayMs: 4.0, feedback: 0.42, damping: 0.44, mix: 0.32 },
+        params: { mode: 'feedback', keyTrack: true, ratio: 0.5, delayMs: 4.0, feedback: 0.25, damping: 0.44, mix: 0.32 },
       },
       {
         id: 'eq1',
@@ -2306,7 +2306,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
           keyTrack: true,
           ratio: 0.5,
           delayMs: 4.5,
-          feedback: 0.45,
+          feedback: 0.27,
           damping: 0.48,
           mix: 0.32,
         },

@@ -1434,7 +1434,7 @@ export const AMBIENT_PRESETS: SynthPatch[] = [
           unison: '1',
           unisonDetune: 0,
           stereoSpread: 0,
-          gain: 0.36,
+          gain: 0.13,
         },
       },
       {

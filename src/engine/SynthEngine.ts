@@ -3664,24 +3664,61 @@ export class SynthEngine {
           const outBus = track(ctx.createGain());
           const dryGain = track(ctx.createGain());
           const wetGain = track(ctx.createGain());
-          const delayNode = track(ctx.createDelay(0.12));
-          const dampFilter = track(ctx.createBiquadFilter());
-          dampFilter.type = 'lowpass';
-          const loopLimiter = track(ctx.createWaveShaper());
-          loopLimiter.curve = this.getCombLoopCurve();
-          const fbGain = track(ctx.createGain());
-
           inBus.connect(dryGain);
           dryGain.connect(outBus);
-
-          inBus.connect(delayNode);
-          delayNode.connect(dampFilter);
-          dampFilter.connect(wetGain);
           wetGain.connect(outBus);
 
-          dampFilter.connect(loopLimiter);
-          loopLimiter.connect(fbGain);
-          fbGain.connect(delayNode);
+          let delayParam: AudioParam;
+          let fbParam: AudioParam;
+          let cutoffParam: AudioParam;
+          let tunedParam: AudioParam | null = null;
+          let combWorklet: AudioWorkletNode | null = null;
+          if (this.workletReady) {
+            try {
+              // No outputChannelCount: the output then has as many channels as the input
+              combWorklet = track(
+                new AudioWorkletNode(ctx, 'timbre-comb-processor', { numberOfInputs: 1, numberOfOutputs: 1 })
+              );
+            } catch {
+              this.workletReady = false;
+            }
+          }
+          if (combWorklet) {
+            const worklet = combWorklet;
+            worklet.onprocessorerror = () => {
+              this.workletReady = false;
+            };
+            inBus.connect(worklet);
+            worklet.connect(wetGain);
+            delayParam = worklet.parameters.get('delay')!;
+            fbParam = worklet.parameters.get('feedback')!;
+            cutoffParam = worklet.parameters.get('cutoff')!;
+            tunedParam = worklet.parameters.get('tuned')!;
+            stopCallbacks.push(() => {
+              try {
+                worklet.port.postMessage('stop');
+              } catch {
+                // ignore
+              }
+            });
+          } else {
+            // Without worklets: the browser adds 128 samples to each trip round this loop, so it rings flat
+            const delayNode = track(ctx.createDelay(0.12));
+            const dampFilter = track(ctx.createBiquadFilter());
+            dampFilter.type = 'lowpass';
+            const loopLimiter = track(ctx.createWaveShaper());
+            loopLimiter.curve = this.getCombLoopCurve();
+            const fbGain = track(ctx.createGain());
+            inBus.connect(delayNode);
+            delayNode.connect(dampFilter);
+            dampFilter.connect(wetGain);
+            dampFilter.connect(loopLimiter);
+            loopLimiter.connect(fbGain);
+            fbGain.connect(delayNode);
+            delayParam = delayNode.delayTime;
+            fbParam = fbGain.gain;
+            cutoffParam = dampFilter.frequency;
+          }
 
           let safeDelayScale = 0.0012;
           let initialSignedFb = 0.56;
@@ -3698,13 +3735,14 @@ export class SynthEngine {
 
             const trackedDelay = (1 / Math.max(25, baseFreq)) * ratio;
             const targetDelay = clampFinite(keyTrack ? trackedDelay : delayMs / 1000, 0.00025, 0.09, 0.004);
-            setAudioParam(delayNode.delayTime, targetDelay, t, 0.008, immediate);
+            setAudioParam(delayParam, targetDelay, t, 0.008, immediate);
+            tunedParam?.setValueAtTime(mode === 'feedforward' ? 0 : 1, t);
             safeDelayScale = Math.min(0.0022, Math.max(0.00008, targetDelay * 0.55));
 
             const signedFb = mode === 'feedforward' ? 0 : mode === 'feedback' ? Math.abs(rawFb) : rawFb;
             initialSignedFb = signedFb;
-            setAudioParam(fbGain.gain, signedFb, t, 0.01, immediate);
-            setAudioParam(dampFilter.frequency, Math.max(900, Math.min(14500 - damping * 13000, ctx.sampleRate * 0.4)), t, 0.01, immediate);
+            setAudioParam(fbParam, signedFb, t, 0.01, immediate);
+            setAudioParam(cutoffParam, Math.max(900, Math.min(14500 - damping * 13000, ctx.sampleRate * 0.4)), t, 0.01, immediate);
 
             setAudioParam(dryGain.gain, mode === 'feedforward' ? 1 - mix * 0.15 : 1 - mix * 0.45, t, 0.01, immediate);
             setAudioParam(wetGain.gain, mix * (mode === 'feedforward' ? -0.88 : 0.6), t, 0.01, immediate);
@@ -3714,12 +3752,12 @@ export class SynthEngine {
           const safeFbScale = Math.min(0.24, Math.max(0.05, 0.93 - Math.abs(initialSignedFb)));
           audioInputs.set(`${node.id}:in`, inBus);
           audioOutputs.set(`${node.id}:out`, outBus);
-          cvTargets.set(`${node.id}:freq`, { param: delayNode.delayTime, baseScale: safeDelayScale });
-          cvTargets.set(`${node.id}:fb`, { param: fbGain.gain, baseScale: safeFbScale });
+          cvTargets.set(`${node.id}:freq`, { param: delayParam, baseScale: safeDelayScale });
+          cvTargets.set(`${node.id}:fb`, { param: fbParam, baseScale: safeFbScale });
 
-          modParamTargets.set(`${node.id}:ratio`, { param: delayNode.delayTime, baseScale: safeDelayScale });
-          modParamTargets.set(`${node.id}:delayMs`, { param: delayNode.delayTime, baseScale: safeDelayScale });
-          modParamTargets.set(`${node.id}:feedback`, { param: fbGain.gain, baseScale: safeFbScale });
+          modParamTargets.set(`${node.id}:ratio`, { param: delayParam, baseScale: safeDelayScale });
+          modParamTargets.set(`${node.id}:delayMs`, { param: delayParam, baseScale: safeDelayScale });
+          modParamTargets.set(`${node.id}:feedback`, { param: fbParam, baseScale: safeFbScale });
           modParamTargets.set(`${node.id}:mix`, { param: wetGain.gain, baseScale: 0.5 });
 
           nodeControllers.set(node.id, { type: 'combFilter', updateParams: applyComb });

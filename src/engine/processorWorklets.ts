@@ -79,6 +79,82 @@ class CrossfaderProcessor extends AudioWorkletProcessor {
   }
 }
 
+// The loop of a comb filter: a delay, a low-pass, a soft limiter and feedback. It has to be a worklet,
+// because a loop of browser nodes takes 128 samples longer than its delay, so it cannot be tuned.
+class CombProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [
+      { name: 'delay', defaultValue: 0.004, minValue: 0, maxValue: 0.12, automationRate: 'a-rate' },
+      { name: 'feedback', defaultValue: 0, minValue: -2, maxValue: 2, automationRate: 'a-rate' },
+      { name: 'cutoff', defaultValue: 9000, minValue: 200, maxValue: 20000, automationRate: 'k-rate' },
+      { name: 'tuned', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' }
+    ];
+  }
+
+  constructor() {
+    super();
+    this.size = Math.pow(2, Math.ceil(Math.log2(sampleRate * 0.12 + 4)));
+    this.lines = [new Float32Array(this.size), new Float32Array(this.size)];
+    this.state = [[0, 0, 0, 0], [0, 0, 0, 0]];
+    this.write = 0;
+    this.stopped = false;
+    this.port.onmessage = (e) => {
+      if (e.data === 'stop') this.stopped = true;
+    };
+  }
+
+  process(inputs, outputs, parameters) {
+    if (this.stopped) return false;
+    const inp = inputs[0];
+    const out = outputs[0];
+    if (!out || !out[0]) return true;
+    const delayArr = parameters.delay;
+    const fbArr = parameters.feedback;
+    const mask = this.size - 1;
+
+    // Same low-pass as a BiquadFilterNode with a Q of 1 dB
+    const cutoff = Math.min(sampleRate * 0.45, parameters.cutoff[0]);
+    const w = (6.283185307179586 * cutoff) / sampleRate;
+    const q = Math.pow(10, 1 / 20);
+    const alpha = Math.sin(w) / (2 * q);
+    const a0 = 1 + alpha;
+    const b0 = (1 - Math.cos(w)) / 2 / a0;
+    const a1 = (-2 * Math.cos(w)) / a0;
+    const a2 = (1 - alpha) / a0;
+    // The filter delays low notes by this many samples. A tuned loop is that much shorter
+    const lag = parameters.tuned[0] > 0.5 ? 1 / (2 * q * Math.tan(w / 2)) : 0;
+
+    for (let ch = 0; ch < Math.min(2, out.length); ch++) {
+      const outCh = out[ch];
+      const inCh = inp && (inp[ch] || inp[0]);
+      const line = this.lines[ch];
+      let [x1, x2, y1, y2] = this.state[ch];
+      let at = this.write;
+      for (let i = 0; i < outCh.length; i++) {
+        const seconds = delayArr.length > 1 ? delayArr[i] : delayArr[0];
+        const fb = fbArr.length > 1 ? fbArr[i] : fbArr[0];
+        const d = Math.max(1, Math.min(sampleRate * 0.12, (seconds || 0) * sampleRate - lag));
+        const whole = Math.floor(d);
+        const near = line[(at - whole) & mask];
+        const x = near + (d - whole) * (line[(at - whole - 1) & mask] - near);
+        let y = b0 * (x + 2 * x1 + x2) - a1 * y1 - a2 * y2;
+        if (!Number.isFinite(y) || Math.abs(y) < 1e-15) y = 0;
+        x2 = x1;
+        x1 = x;
+        y2 = y1;
+        y1 = y;
+        const dry = inCh && Number.isFinite(inCh[i]) ? inCh[i] : 0;
+        line[at] = dry + ((fb || 0) * Math.tanh(1.4 * Math.max(-1, Math.min(1, y)))) / 1.4;
+        at = (at + 1) & mask;
+        outCh[i] = y;
+      }
+      this.state[ch] = [x1, x2, y1, y2];
+    }
+    this.write = (this.write + out[0].length) & mask;
+    return true;
+  }
+}
+
 class WavefolderProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
@@ -400,6 +476,7 @@ class BitcrusherProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor('timbre-crossfader-processor', CrossfaderProcessor);
+registerProcessor('timbre-comb-processor', CombProcessor);
 registerProcessor('timbre-wavefolder-processor', WavefolderProcessor);
 registerProcessor('timbre-ringmod-processor', RingModProcessor);
 registerProcessor('timbre-formant-processor', FormantFilterProcessor);

@@ -1320,25 +1320,39 @@ export class TimbreLabSynth {
         modTargets.set(node.id + ':gain', { param: g.gain, scale: 0.5 });
       } else if (node.type === 'combFilter') {
         const inp = track(ctx.createGain()), out = track(ctx.createGain()), dry = track(ctx.createGain()), wet = track(ctx.createGain());
+        const dampHz = Math.min(nyquistSafe, Math.max(900, 14500 - clampFinite(p.damping, 0, 0.95, 0.42) * 13000));
+        const mode = String(p.mode || 'feedback');
+        let cw = null, delayParam, fbParam;
+        if (this.workletReady) {
+          try { cw = track(new AudioWorkletNode(ctx, 'timbre-comb-processor', { numberOfInputs: 1, numberOfOutputs: 1 })); } catch {}
+        }
+        if (cw) {
+          delayParam = cw.parameters.get('delay'); fbParam = cw.parameters.get('feedback');
+          cw.parameters.get('cutoff').value = dampHz; cw.parameters.get('tuned').value = mode === 'feedforward' ? 0 : 1;
+          inp.connect(cw); cw.connect(wet); stops.push(() => { try { cw.port.postMessage('stop'); } catch {} });
+        } else {
+        // Without worklets: the browser adds 128 samples to each trip round this loop, so it rings flat
         const d = track(ctx.createDelay(0.12)), lp = track(ctx.createBiquadFilter()), fb = track(ctx.createGain()), shaper = track(ctx.createWaveShaper());
         const cCurve = new Float32Array(512); for (let i = 0; i < 512; i++) cCurve[i] = Math.tanh(((i * 2) / 511 - 1) * 1.4) / 1.4; shaper.curve = cCurve;
-        lp.type = 'lowpass'; lp.frequency.value = Math.min(nyquistSafe, Math.max(900, 14500 - clampFinite(p.damping, 0, 0.95, 0.42) * 13000));
+        lp.type = 'lowpass'; lp.frequency.value = dampHz; delayParam = d.delayTime; fbParam = fb.gain;
+        inp.connect(d); d.connect(lp); lp.connect(wet); lp.connect(shaper); shaper.connect(fb); fb.connect(d);
+        }
         const keyTrack = Boolean(p.keyTrack ?? true), ratio = clampFinite(p.ratio, 0.04, 4, 0.15), ms = clampFinite(p.delayMs, 0.3, 50, 4.5);
         const delayVal = clampFinite(keyTrack ? (1 / Math.max(25, baseFreq)) * ratio : ms / 1000, 0.00025, 0.09, 0.004);
-        d.delayTime.value = delayVal;
+        delayParam.value = delayVal;
         const safeDScale = Math.min(0.0022, Math.max(0.00008, delayVal * 0.55));
-        const mode = String(p.mode || 'feedback'), rawFb = clampFinite(p.feedback, -0.88, 0.88, 0.56), mix = clampFinite(p.mix, 0, 1, 0.45);
+        const rawFb = clampFinite(p.feedback, -0.88, 0.88, 0.56), mix = clampFinite(p.mix, 0, 1, 0.45);
         const signedFb = mode === 'feedforward' ? 0 : mode === 'feedback' ? Math.abs(rawFb) : rawFb;
         const safeFbScale = Math.min(0.24, Math.max(0.05, 0.93 - Math.abs(signedFb)));
-        fb.gain.value = signedFb;
+        fbParam.value = signedFb;
         dry.gain.value = mode === 'feedforward' ? 1 - mix * 0.15 : 1 - mix * 0.45; wet.gain.value = mix * (mode === 'feedforward' ? -0.88 : 0.6);
-        inp.connect(dry); dry.connect(out); inp.connect(d); d.connect(lp); lp.connect(wet); wet.connect(out); lp.connect(shaper); shaper.connect(fb); fb.connect(d);
+        inp.connect(dry); dry.connect(out); wet.connect(out);
         audioIn.set(node.id + ':in', inp); audioOut.set(node.id + ':out', out);
-        cvTarget.set(node.id + ':freq', { param: d.delayTime, scale: safeDScale });
-        cvTarget.set(node.id + ':fb', { param: fb.gain, scale: safeFbScale });
-        modTargets.set(node.id + ':ratio', { param: d.delayTime, scale: safeDScale });
-        modTargets.set(node.id + ':delayMs', { param: d.delayTime, scale: safeDScale });
-        modTargets.set(node.id + ':feedback', { param: fb.gain, scale: safeFbScale });
+        cvTarget.set(node.id + ':freq', { param: delayParam, scale: safeDScale });
+        cvTarget.set(node.id + ':fb', { param: fbParam, scale: safeFbScale });
+        modTargets.set(node.id + ':ratio', { param: delayParam, scale: safeDScale });
+        modTargets.set(node.id + ':delayMs', { param: delayParam, scale: safeDScale });
+        modTargets.set(node.id + ':feedback', { param: fbParam, scale: safeFbScale });
         modTargets.set(node.id + ':mix', { param: wet.gain, scale: 0.5 });
       } else if (node.type === 'filter') {
         const inp = track(ctx.createGain()), bq = track(ctx.createBiquadFilter());
