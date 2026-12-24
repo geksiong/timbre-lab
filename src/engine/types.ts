@@ -240,7 +240,13 @@ export interface MidiActivityEvent {
   summary: string;
 }
 
+/** audiofx: every note in one worklet of the audiofxjs library. classic: a graph of audio nodes per note. */
+export type EngineMode = 'audiofx' | 'classic';
+
 export interface LatencyMetrics {
+  engineMode: EngineMode;
+  /** The library could not play this patch, so the classic engine does. */
+  engineFallback: boolean;
   state: 'standby' | 'suspended' | 'running';
   latencyMode: 'interactive' | 'ultralow';
   sampleRate: number;

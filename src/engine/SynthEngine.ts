@@ -1,4 +1,7 @@
+import { createAudio } from 'audiofxjs/core';
+import { createPatchSynth, type PatchSynth } from 'audiofxjs/synth';
 import {
+  EngineMode,
   LatencyMetrics,
   MidiActivityEvent,
   ModCurveType,
@@ -610,6 +613,19 @@ ${UTILITY_FX_WORKLET_CODE}
 ${WAVETABLE_WORKLET_CODE}
 `;
 
+/** What the library's synth holds until the real patch is loaded into it. */
+const NO_PATCH = { id: '', name: '', polyphony: 1, glideMs: 0, nodes: [], connections: [] };
+
+const ENGINE_MODE_STORAGE_KEY = 'timbre_lab_engine_v1';
+
+function storedEngineMode(): EngineMode {
+  try {
+    return localStorage.getItem(ENGINE_MODE_STORAGE_KEY) === 'classic' ? 'classic' : 'audiofx';
+  } catch {
+    return 'audiofx';
+  }
+}
+
 interface ActiveVoice {
   id: string;
   midi: number;
@@ -735,6 +751,12 @@ export class SynthEngine {
   private initPromise: Promise<AudioContext> | null = null;
 
   private latencyMode: 'interactive' | 'ultralow' = 'interactive';
+  private engineMode: EngineMode = storedEngineMode();
+  /** Plays the notes and the patch's shared effects, unless the classic engine does. */
+  private synth: PatchSynth | null = null;
+  private synthLoading: Promise<void> | null = null;
+  /** The library cannot play the current patch, or not at all in this browser. */
+  private synthFailed = false;
   private lastDspBuildMs = 0;
   private lastInputToDspMs = 0;
   private lastTriggerSource: LatencyMetrics['lastSource'] = 'engine';
@@ -868,6 +890,7 @@ export class SynthEngine {
       if (this.workletReady && !this.masterSafetyWorklet) {
         this.attachSafetyWorklet();
       }
+      await this.prepareSynth();
 
       this.ensureLatencyPolling();
       this.emitLatencyMetrics();
@@ -890,6 +913,7 @@ export class SynthEngine {
 
   private resetContextState(): void {
     this.allNotesOff();
+    this.dropSynth();
     for (const fx of this.masterFxChain) {
       fx.dispose();
     }
@@ -986,6 +1010,7 @@ export class SynthEngine {
 
   private recoverMasterChain(): void {
     if (!this.ctx || (this.ctx.state as string) === 'closed') return;
+    this.dropSynth();
     try {
       this.masterInputBus?.disconnect();
       this.masterSafetyClipper?.disconnect();
@@ -1009,6 +1034,7 @@ export class SynthEngine {
     this.masterSafetyWorklet = null;
     this.lastFxSignature = '';
     this.buildMasterChain(this.ctx);
+    void this.prepareSynth();
   }
 
   private async registerKarplusWorklet(ctx: AudioContext): Promise<void> {
@@ -1022,6 +1048,138 @@ export class SynthEngine {
     } catch {
       this.workletReady = false;
     }
+  }
+
+  /** The classic engine plays the current patch, by choice or because the library cannot. */
+  private get playsClassic(): boolean {
+    return this.engineMode === 'classic' || this.synthFailed;
+  }
+
+  public getEngineMode(): EngineMode {
+    return this.engineMode;
+  }
+
+  public async setEngineMode(mode: EngineMode): Promise<void> {
+    if (this.engineMode === mode) return;
+    this.allNotesOff();
+    this.engineMode = mode;
+    try {
+      localStorage.setItem(ENGINE_MODE_STORAGE_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+    this.dropSynth();
+    this.lastFxSignature = '';
+    this.rebuildMasterFxChain();
+    this.emitLatencyMetrics();
+    await this.prepareSynth();
+  }
+
+  /** Creates the library's synth if it is wanted and missing. */
+  private prepareSynth(): Promise<void> {
+    this.synthLoading ??= (async () => {
+      // Again if the audio context was replaced in the meantime
+      while (!this.playsClassic && !this.synth && this.ctx && this.patch) {
+        await this.createSynth(this.ctx);
+      }
+    })().finally(() => {
+      this.synthLoading = null;
+    });
+    return this.synthLoading;
+  }
+
+  private async createSynth(ctx: AudioContext): Promise<void> {
+    try {
+      const audio = await createAudio({ context: ctx, effects: [], autoResume: false });
+      const synth = await createPatchSynth(audio, NO_PATCH);
+      // Only its worklets are needed: this engine has a master bus and limiter of its own
+      await audio.dispose();
+      if (this.ctx !== ctx || this.playsClassic || !this.masterSafetyClipper) {
+        synth.dispose();
+        return;
+      }
+      synth.connect(this.masterSafetyClipper);
+      synth.pitchBend(this.pitchBendSemitones / 2);
+      synth.modWheel(this.modWheel);
+      synth.brightness(this.filterCutoffMod);
+      this.synth = synth;
+      if (this.patch) this.loadIntoSynth(this.patch);
+    } catch (error) {
+      if (this.ctx === ctx) this.setSynthFailed(true, error);
+    }
+  }
+
+  private dropSynth(): void {
+    this.synth?.dispose();
+    this.synth = null;
+    this.synthFailed = false;
+  }
+
+  /** Switches between the library and the classic engine, which steps in when the library cannot play. */
+  private setSynthFailed(failed: boolean, error?: unknown): void {
+    if (failed === this.synthFailed) return;
+    if (failed) console.warn('The audiofxjs engine cannot play this patch, so the classic engine does.', error);
+    this.synthFailed = failed;
+    if (failed) this.synth?.allNotesOff();
+    this.lastFxSignature = '';
+    this.rebuildMasterFxChain();
+    this.emitLatencyMetrics();
+  }
+
+  /** Passes a change on to the library's synth. */
+  private tellSynth(act: (synth: PatchSynth) => void): void {
+    if (!this.synth) return;
+    try {
+      act(this.synth);
+    } catch (error) {
+      this.setSynthFailed(true, error);
+    }
+  }
+
+  private loadIntoSynth(patch: SynthPatch): void {
+    this.tellSynth((synth) => {
+      synth.load(patch);
+      synth.macros(this.macroX, this.macroY);
+      this.setSynthFailed(false);
+    });
+  }
+
+  private startSynthVoice(id: string, midi: number, velocity: number, now: number): ActiveVoice {
+    const synth = this.synth!;
+    const voice: ActiveVoice = {
+      id,
+      midi,
+      velocity,
+      startedAt: now,
+      released: false,
+      sustained: false,
+      cleanupNodes: [],
+      outputSendGains: [],
+      stopCallbacks: [],
+      releaseCallbacks: [],
+      nodeControllers: new Map(),
+      modSlotUpdaters: new Map(),
+    };
+    voice.releaseCallbacks.push(() => {
+      synth.noteOff(midi);
+      return this.longestRelease();
+    });
+    // By now the same key may have been pressed again, so only a note that still sounds is let go
+    voice.stopCallbacks.push(() => {
+      if (!voice.released) synth.noteOff(midi);
+    });
+    synth.noteOn(midi, velocity);
+    return voice;
+  }
+
+  private longestRelease(): number {
+    let seconds = 0;
+    for (const { type, bypassed, params } of this.patch?.nodes ?? []) {
+      if (bypassed) continue;
+      if (type === 'envelope') seconds = Math.max(seconds, clampFinite(params.release, 0, 12, 0.3));
+      if (type === 'slopeEnv') seconds = Math.max(seconds, clampFinite(params.fall, 0, 4, 0.5));
+    }
+    return seconds;
   }
 
   public getContext(): AudioContext | null {
@@ -1042,6 +1200,8 @@ export class SynthEngine {
     }
     this.patch = patch;
     if (!this.ctx) return;
+    if (this.synth) this.loadIntoSynth(patch);
+    else void this.prepareSynth();
     const sig = this.computeFxSignature(patch);
     if (sig !== this.lastFxSignature) {
       this.rebuildMasterFxChain();
@@ -1065,6 +1225,7 @@ export class SynthEngine {
     const node = this.patch.nodes.find((n) => n.id === nodeId);
     if (node) {
       node.params = { ...node.params, ...params };
+      this.tellSynth((synth) => synth.setModule(nodeId, params));
     }
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -1094,6 +1255,7 @@ export class SynthEngine {
       } else {
         this.patch.wavetables = [...existing, asset];
       }
+      this.tellSynth((synth) => synth.setWavetable(asset));
     }
     for (const voice of this.voices.values()) {
       for (const ctrl of voice.nodeControllers.values()) {
@@ -1114,6 +1276,7 @@ export class SynthEngine {
   public updateModMatrixSlots(slots: ModMatrixSlot[]): void {
     if (this.patch) {
       this.patch.modMatrix = slots;
+      this.tellSynth((synth) => synth.setMatrix(slots));
     }
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -1220,6 +1383,7 @@ export class SynthEngine {
       !ctx ||
       ctx.state !== 'running' ||
       this.initPromise ||
+      (!this.playsClassic && !this.synth) ||
       (!this.workletReady && !this.workletAttempted && !this.workletLoading && Boolean(ctx.audioWorklet))
     ) {
       ctx = await this.init();
@@ -1269,7 +1433,10 @@ export class SynthEngine {
     }
 
     const voiceId = `v_${++this.voiceCounter}_${midi}`;
-    const voice = this.buildVoiceGraph(voiceId, midi, velNorm, now);
+    const voice =
+      this.synth && !this.playsClassic
+        ? this.startSynthVoice(voiceId, midi, velNorm, now)
+        : this.buildVoiceGraph(voiceId, midi, velNorm, now);
     const dispatchDoneMs = performance.now();
     this.lastDspBuildMs = Math.max(0, dispatchDoneMs - buildStartMs);
     this.lastInputToDspMs =
@@ -1313,6 +1480,7 @@ export class SynthEngine {
     for (const key of Array.from(this.voices.keys())) {
       this.forceStopVoice(key);
     }
+    this.synth?.allNotesOff(true);
     this.lastNoteMidi = null;
     this.lastNoteOnTimeSec = -999;
     this.emitActiveNotes();
@@ -1320,6 +1488,7 @@ export class SynthEngine {
 
   public setPitchBend(normalized: number): void {
     this.pitchBendSemitones = Math.max(-1, Math.min(1, normalized)) * 2;
+    this.synth?.pitchBend(this.pitchBendSemitones / 2);
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     for (const voice of this.voices.values()) {
@@ -1331,6 +1500,7 @@ export class SynthEngine {
 
   public setModWheel(value: number): void {
     this.modWheel = Math.max(0, Math.min(1, value));
+    this.synth?.modWheel(this.modWheel);
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     for (const voice of this.voices.values()) {
@@ -1351,6 +1521,7 @@ export class SynthEngine {
   public setMacroXY(x: number, y: number): void {
     this.macroX = Math.max(0, Math.min(1, finiteNum(x, 0.5)));
     this.macroY = Math.max(0, Math.min(1, finiteNum(y, 0.5)));
+    this.synth?.macros(this.macroX, this.macroY);
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.patch?.modMatrix) {
@@ -1418,6 +1589,7 @@ export class SynthEngine {
 
   public setFilterCutoffOffset(normalized: number): void {
     this.filterCutoffMod = (normalized - 0.5) * 4000;
+    this.synth?.brightness(this.filterCutoffMod);
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     for (const voice of this.voices.values()) {
@@ -1559,6 +1731,8 @@ export class SynthEngine {
     const quantumSamples = 128;
     if (!ctx || (ctx.state as string) === 'closed') {
       return {
+        engineMode: this.engineMode,
+        engineFallback: this.synthFailed,
         state: 'standby',
         latencyMode: this.latencyMode,
         sampleRate: 48000,
@@ -1591,6 +1765,8 @@ export class SynthEngine {
     const totalMs = this.lastInputToDspMs + baseLatencyMs + outputLatencyMs;
 
     return {
+      engineMode: this.engineMode,
+      engineFallback: this.synthFailed,
       state,
       latencyMode: this.latencyMode,
       sampleRate,
@@ -1751,6 +1927,7 @@ export class SynthEngine {
       fx.dispose();
     }
     this.masterFxChain = [];
+    if (!this.playsClassic) return; // the library runs the patch's effects
 
     const now = this.ctx.currentTime;
     const fxNodes = this.patch.nodes.filter(
@@ -5937,6 +6114,7 @@ export class SynthEngine {
         .webkitOfflineAudioContext;
     const offline = new OfflineCtx(2, lengthSamples, sampleRate);
     const engine = new SynthEngine();
+    engine.engineMode = 'classic';
     const offlineAsAudio = offline as unknown as AudioContext;
     engine.ctx = offlineAsAudio;
     engine.patch = patch;
@@ -5977,6 +6155,7 @@ export class SynthEngine {
     }
     this.pendingCleanupTimers.clear();
     this.allNotesOff();
+    this.dropSynth();
     for (const fx of this.masterFxChain) {
       fx.dispose();
     }

@@ -386,6 +386,37 @@ export const PlayableKeyboard: React.FC<PlayableKeyboardProps> = ({
 
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">Sound Engine</span>
+                    <div className="flex items-center bg-slate-100 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 rounded p-0.5 text-[10px] font-mono">
+                      {(
+                        [
+                          ['audiofx', 'audiofxjs', 'All notes in one audio worklet'],
+                          ['classic', 'Classic', 'The previous engine: new audio nodes for every note'],
+                        ] as const
+                      ).map(([mode, label, title]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          aria-pressed={latency.engineMode === mode}
+                          onClick={() => void engine.setEngineMode(mode)}
+                          title={title}
+                          className={`px-2 py-0.5 rounded transition-colors ${
+                            latency.engineMode === mode
+                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs dark:shadow-none'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {latency.engineFallback && (
+                    <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                      audiofxjs cannot play this patch, so the classic engine does.
+                    </p>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">Buffer Hint</span>
                     <div className="flex items-center bg-slate-100 dark:bg-[#07090E] border border-slate-200 dark:border-slate-800 rounded p-0.5 text-[10px] font-mono">
                       <button
