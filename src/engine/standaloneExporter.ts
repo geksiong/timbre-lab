@@ -1011,7 +1011,7 @@ export class TimbreLabSynth {
             [sConst, pwC, wtC, vwC, shC, ncC, nqC].forEach((c) => { c.offset.value = 0; c.start(now); stops.push(() => c.stop()); });
             const parsedH = wf === 'customHarmonics' ? parseHarmonicsArr(p.customHarmonics) : null;
             for (let i = 0; i < count; i++) {
-              const w = track(new AudioWorkletNode(ctx, 'timbre-carrier-processor', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] }));
+              const w = track(new AudioWorkletNode(ctx, 'timbre-carrier-processor', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { harmonics: parsedH } }));
               const pan = track(ctx.createStereoPanner()), sg = track(ctx.createGain());
               sg.gain.value = 1 / Math.sqrt(count);
               const norm = count === 1 ? 0 : (i / (count - 1)) * 2 - 1;
@@ -1025,7 +1025,6 @@ export class TimbreLabSynth {
               w.parameters.get('formantShift').value = clampFinite(p.formantShift, -12, 12, 0);
               w.parameters.get('noiseCutoff').value = clampFinite(p.noiseCutoff, 0.25, 4, 1);
               w.parameters.get('noiseQ').value = clampFinite(p.noiseQ, 0.5, 32, 8);
-              if (parsedH) w.port.postMessage({ type: 'harmonics', values: parsedH });
               pSum.connect(w.parameters.get('detune'));
               sConst.connect(w.parameters.get('shapeCv'));
               pwC.connect(w.parameters.get('pulseWidth'));
@@ -1089,7 +1088,7 @@ export class TimbreLabSynth {
         let altFmOk = false;
         if (cwf in ALT_CARRIER_MODES && this.workletReady) {
           try {
-            const cw = track(new AudioWorkletNode(ctx, 'timbre-carrier-processor', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] }));
+            const cw = track(new AudioWorkletNode(ctx, 'timbre-carrier-processor', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { harmonics: cwf === 'customHarmonics' ? parseHarmonicsArr(p.customHarmonics) : null } }));
             const cfp = cw.parameters.get('frequency'), cdp = cw.parameters.get('detune');
             cw.parameters.get('mode').value = ALT_CARRIER_MODES[cwf];
             cfp.value = cf;
@@ -1100,7 +1099,6 @@ export class TimbreLabSynth {
             cw.parameters.get('formantShift').value = clampFinite(p.formantShift, -12, 12, 0);
             cw.parameters.get('noiseCutoff').value = clampFinite(p.noiseCutoff, 0.25, 4, 1);
             cw.parameters.get('noiseQ').value = clampFinite(p.noiseQ, 0.5, 32, 8);
-            if (cwf === 'customHarmonics') cw.port.postMessage({ type: 'harmonics', values: parseHarmonicsArr(p.customHarmonics) });
             mg.connect(cfp); nFm.connect(cfp); modAudioIn.connect(cfp); cw.connect(g);
             if (glideConst) { glideConst.connect(cdp); glideConst.connect(m.detune); }
             m.start(now); nSrc.start(now); stops.push(() => { try { cw.port.postMessage('stop'); } catch {} m.stop(); nSrc.stop(); });
@@ -1557,8 +1555,13 @@ export class TimbreLabSynth {
         const computeAdsrAt = (elapsed) => {
           if (elapsed <= 0) return 0.0001;
           if (elapsed < a) {
-            const fr = Math.min(1, elapsed / a);
-            return Math.max(0.0001, 0.0001 + (peak - 0.0001) * (isAmbient ? fr * fr * (3 - 2 * fr) : fr));
+            // Must follow the ramps scheduled below exactly: a release continues from this value
+            const ramp = (from, to, start, end) => from + ((to - from) * (elapsed - start)) / (end - start);
+            if (isAmbient && a >= 0.08) {
+              const knee = a * 0.45;
+              return elapsed < knee ? ramp(0.0001, peak * 0.28, 0, knee) : ramp(peak * 0.28, peak, knee, a);
+            }
+            return ramp(0.0001, peak, 0, a);
           }
           const sl = Math.max(0.0001, peak * s);
           if (elapsed < a + d) return Math.max(0.0001, peak * Math.pow(sl / peak, Math.min(1, (elapsed - a) / d)));
@@ -1575,15 +1578,16 @@ export class TimbreLabSynth {
         });
         releases.push((t) => {
           const safeT = Math.max(now, t);
-          const fallbackVal = computeAdsrAt(safeT - now);
+          const levelNow = computeAdsrAt(safeT - now);
           [vca.gain, cvg.gain].forEach((param) => {
             if (typeof param.cancelAndHoldAtTime === 'function') {
               try { param.cancelAndHoldAtTime(safeT); }
-              catch { param.cancelScheduledValues(safeT); param.setValueAtTime(fallbackVal, safeT); }
+              catch { param.cancelScheduledValues(safeT); }
             } else {
               param.cancelScheduledValues(safeT);
-              param.setValueAtTime(fallbackVal, safeT);
             }
+            // cancelAndHoldAtTime adds no event once the decay is over, so say where the release starts
+            param.setValueAtTime(levelNow, safeT);
             param.exponentialRampToValueAtTime(0.0001, safeT + r);
           });
           return r;

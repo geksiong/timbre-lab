@@ -491,7 +491,7 @@ class AlternativeCarrierProcessor extends AudioWorkletProcessor {
     ];
   }
 
-  constructor() {
+  constructor(options) {
     super();
     this.phase = 0;
     this.seed = 9187;
@@ -525,7 +525,7 @@ class AlternativeCarrierProcessor extends AudioWorkletProcessor {
       new Float32Array(this.tableSize),
       new Float32Array(this.tableSize)
     ];
-    this.rebuildCustomMips();
+    this.setHarmonics(options && options.processorOptions && options.processorOptions.harmonics);
 
     this.vowels = [
       { f1: 730, f2: 1090, f3: 2440, g1: 1.0, g2: 0.58, g3: 0.25 },
@@ -541,14 +541,19 @@ class AlternativeCarrierProcessor extends AudioWorkletProcessor {
       if (data === 'stop') {
         self.stopped = true;
       } else if (data && data.type === 'harmonics' && data.values) {
-        var arr = data.values;
-        for (var i = 0; i < 16; i++) {
-          var v = Number(arr[i]);
-          self.harmonics[i] = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
-        }
-        self.rebuildCustomMips();
+        self.setHarmonics(data.values);
       }
     };
+  }
+
+  setHarmonics(values) {
+    if (values) {
+      for (var i = 0; i < 16; i++) {
+        var v = Number(values[i]);
+        this.harmonics[i] = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+      }
+    }
+    this.rebuildCustomMips();
   }
 
   rebuildCustomMips() {

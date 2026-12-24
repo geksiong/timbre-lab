@@ -1781,6 +1781,10 @@ export class SynthEngine {
     );
     fxOrder.sort((a, b) => orderWeight(a.type) - orderWeight(b.type));
 
+    // Notes also feed effects that are bypassed, so those need a bus now: one made later by the
+    // first note would never be connected, and the patch would be silent
+    for (const n of fxOrder) this.getOrCreateFxInputBus(n.id);
+
     for (const [id, bus] of this.fxInputBuses.entries()) {
       const stillInPatch = this.patch.nodes.some((n) => n.id === id);
       if (!stillInPatch && this.voices.size === 0) {
@@ -2318,6 +2322,8 @@ export class SynthEngine {
                     numberOfInputs: 0,
                     numberOfOutputs: 1,
                     outputChannelCount: [1],
+                    // A message would arrive after the note has started with the wrong harmonics
+                    processorOptions: { harmonics: parseHarmonicsString(node.params.customHarmonics) },
                   })
                 );
                 worklet.onprocessorerror = () => {
@@ -2349,7 +2355,7 @@ export class SynthEngine {
                 subWorklets.push({ worklet, pan, idx: i });
               }
 
-              let lastHarmonicsStr = '';
+              let lastHarmonicsStr = String(node.params.customHarmonics ?? '');
               const applyAltOsc = (
                 p: Record<string, number | string | boolean>,
                 t: number,
@@ -2866,6 +2872,7 @@ export class SynthEngine {
                   numberOfInputs: 0,
                   numberOfOutputs: 1,
                   outputChannelCount: [1],
+                  processorOptions: { harmonics: parseHarmonicsString(node.params.customHarmonics) },
                 })
               );
               carrierWorklet.onprocessorerror = () => {
@@ -2894,7 +2901,7 @@ export class SynthEngine {
               }
               carrierWorklet.connect(levelGain);
 
-              let lastHarmonicsStr = '';
+              let lastHarmonicsStr = String(node.params.customHarmonics ?? '');
               const applyAltFm = (
                 p: Record<string, number | string | boolean>,
                 t: number,
@@ -4730,9 +4737,16 @@ export class SynthEngine {
           const computeAdsrAt = (elapsed: number): number => {
             if (elapsed <= 0) return 0.0001;
             if (elapsed < attack) {
-              const frac = Math.min(1, elapsed / attack);
-              const shaped = isAmbientCurve ? frac * frac * (3 - 2 * frac) : frac;
-              return Math.max(0.0001, 0.0001 + (peak - 0.0001) * shaped);
+              // Must follow scheduleAdsr exactly: a release continues from this value
+              const ramp = (from: number, to: number, start: number, end: number) =>
+                from + ((to - from) * (elapsed - start)) / (end - start);
+              if (isAmbientCurve && attack >= 0.08) {
+                const knee = attack * 0.45;
+                return elapsed < knee
+                  ? ramp(0.0001, peak * 0.28, 0, knee)
+                  : ramp(peak * 0.28, peak, knee, attack);
+              }
+              return ramp(0.0001, peak, 0, attack);
             }
             const sustainLevel = Math.max(0.0001, peak * sustain);
             if (elapsed < attack + decay) {
@@ -4761,7 +4775,7 @@ export class SynthEngine {
             const liveParams = this.getLiveNodeParams(node.id, node.params);
             const relTime = clampFinite(liveParams.release, 0.01, 18, release);
             const safeT = Math.max(now, t);
-            const fallbackVal = computeAdsrAt(safeT - now);
+            const levelNow = computeAdsrAt(safeT - now);
             [vcaIn.gain, cvOutGain.gain].forEach((param) => {
               const holdParam = param as AudioParam & { cancelAndHoldAtTime?: (time: number) => void };
               if (typeof holdParam.cancelAndHoldAtTime === 'function') {
@@ -4769,12 +4783,13 @@ export class SynthEngine {
                   holdParam.cancelAndHoldAtTime(safeT);
                 } catch {
                   param.cancelScheduledValues(safeT);
-                  param.setValueAtTime(fallbackVal, safeT);
                 }
               } else {
                 param.cancelScheduledValues(safeT);
-                param.setValueAtTime(fallbackVal, safeT);
               }
+              // Once the decay is over, cancelAndHoldAtTime has nothing to hold and adds no event. The
+              // release would then ramp from the end of the decay, so it must be told where to start.
+              param.setValueAtTime(levelNow, safeT);
               param.exponentialRampToValueAtTime(0.0001, safeT + relTime);
             });
             return relTime;
