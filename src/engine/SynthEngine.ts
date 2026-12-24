@@ -350,9 +350,11 @@ class GranularCloudProcessor extends AudioWorkletProcessor {
     this.seed = 4919;
     this.stopped = false;
     this.maxGrains = 16;
+    this.norm = 1;
+    this.written = 0;
     this.grains = [];
     for (let i = 0; i < this.maxGrains; i++) {
-      this.grains.push({ active: false, pos: 0, age: 0, len: 4096, rate: 1, panL: 0.7, panR: 0.7 });
+      this.grains.push({ active: false, pos: 0, at: 0, age: 0, len: 4096, rate: 1, panL: 0.7, panR: 0.7 });
     }
     this.port.onmessage = (e) => {
       if (e.data === 'stop') this.stopped = true;
@@ -382,17 +384,18 @@ class GranularCloudProcessor extends AudioWorkletProcessor {
     const inL = input && input[0] ? input[0] : null;
     const inR = input && input[1] ? input[1] : inL;
 
-    const grainMs = Math.max(20, Math.min(450, parameters.grainSize[0] || 165));
-    const density = Math.max(1, Math.min(24, parameters.density[0] || 11));
-    const pitchSt = Math.max(-24, Math.min(24, parameters.pitchShift[0] || 12));
+    const grainMs = Math.max(20, Math.min(450, parameters.grainSize[0] ?? 165));
+    const density = Math.max(1, Math.min(24, parameters.density[0] ?? 11));
+    const pitchSt = Math.max(-24, Math.min(24, parameters.pitchShift[0] ?? 12));
     const pitchSnap = Math.round(parameters.pitchSnap[0] || 0);
-    const spray = Math.max(0, Math.min(1, parameters.spray[0] || 0.45));
-    const scatter = Math.max(0, Math.min(1, parameters.stereoScatter[0] || 0.78));
-    const fb = Math.max(0, Math.min(0.78, parameters.feedback[0] || 0.25));
+    const spray = Math.max(0, Math.min(1, parameters.spray[0] ?? 0.45));
+    const scatter = Math.max(0, Math.min(1, parameters.stereoScatter[0] ?? 0.78));
+    const fb = Math.max(0, Math.min(0.78, parameters.feedback[0] ?? 0.25));
     const freeze = (parameters.freeze[0] || 0) >= 0.5;
-    const mix = Math.max(0, Math.min(1, parameters.mix[0] || 0.55));
+    const mix = Math.max(0, Math.min(1, parameters.mix[0] ?? 0.55));
 
     const grainSamples = Math.max(256, Math.floor((grainMs / 1000) * sampleRate));
+    const normGlide = 1 - Math.exp(-1 / (0.01 * sampleRate));
     const spawnPeriod = Math.max(64, Math.floor(sampleRate / density));
 
     for (let i = 0; i < outL.length; i++) {
@@ -405,6 +408,7 @@ class GranularCloudProcessor extends AudioWorkletProcessor {
         this.bufL[this.writeIdx] = recL;
         this.bufR[this.writeIdx] = recR;
         this.writeIdx = (this.writeIdx + 1) % this.bufLen;
+        this.written++;
       }
 
       this.spawnCounter--;
@@ -428,6 +432,7 @@ class GranularCloudProcessor extends AudioWorkletProcessor {
             const pan = 0.5 + (this.rand() * 2 - 1) * 0.48 * scatter;
             gr.active = true;
             gr.pos = (this.writeIdx - offset + this.bufLen) % this.bufLen;
+            gr.at = this.written - offset;
             gr.age = 0;
             gr.len = Math.max(256, Math.round(grainSamples * (0.75 + this.rand() * 0.5)));
             gr.rate = Math.max(0.25, Math.min(4.0, rate));
@@ -449,19 +454,24 @@ class GranularCloudProcessor extends AudioWorkletProcessor {
           gr.active = false;
           continue;
         }
-        const win = 0.5 * (1 - Math.cos(6.28318530718 * phase));
+        // A grain that plays faster than the recording grows can reach its end: fade it out there
+        const room = Math.max(0, Math.min(1, (this.written - 1 - gr.at) / 120));
+        const win = 0.5 * (1 - Math.cos(6.28318530718 * phase)) * room;
         const sL = this.readInterp(this.bufL, gr.pos);
         const sR = this.readInterp(this.bufR, gr.pos);
         wetL += sL * win * gr.panL;
         wetR += sR * win * gr.panR;
         gr.pos = (gr.pos + gr.rate) % this.bufLen;
+        gr.at += gr.rate;
         gr.age++;
         activeCount++;
       }
 
+      // Glides over 10 ms, as a grain that starts or ends must not make the others jump
       const norm = activeCount > 1 ? 1 / Math.sqrt(activeCount * 0.55) : 1;
-      wetL *= norm;
-      wetR *= norm;
+      this.norm += normGlide * (norm - this.norm);
+      wetL *= this.norm;
+      wetR *= this.norm;
       this.lastOutL = Number.isFinite(wetL) ? wetL : 0;
       this.lastOutR = Number.isFinite(wetR) ? wetR : 0;
 
@@ -2645,12 +2655,12 @@ export class SynthEngine {
                       numberOfInputs: 0,
                       numberOfOutputs: 1,
                       outputChannelCount: [1],
+                      processorOptions: { frames: asset.frames },
                     })
                   );
                   worklet.onprocessorerror = () => {
                     this.workletReady = false;
                   };
-                  worklet.port.postMessage({ type: 'setTable', frames: asset.frames });
 
                   const subGain = track(ctx.createGain());
                   subGain.gain.value = unisonNorm * zoneNorm * weight * zone.gain;

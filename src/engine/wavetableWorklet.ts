@@ -4,6 +4,9 @@
  * and integrated sub-octave blend.
  */
 export const WAVETABLE_WORKLET_CODE = `
+// Band-limited tables already made, by checksum. Every note needs them, and making them takes a while.
+const WAVETABLE_MIPS = new Map();
+
 class WavetableSynthProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
@@ -18,7 +21,7 @@ class WavetableSynthProcessor extends AudioWorkletProcessor {
     ];
   }
 
-  constructor() {
+  constructor(options) {
     super();
     this.tableSize = 256;
     this.phase = 0;
@@ -29,13 +32,18 @@ class WavetableSynthProcessor extends AudioWorkletProcessor {
     this.mipHarmonicCaps = [128, 64, 32, 16, 8, 4];
     this.mipTables = [];
 
-    // Initialize with clean sine fallback until host sends table frames
-    var initFrame = new Float32Array(this.tableSize);
-    var twoPi = 6.283185307179586;
-    for (var i = 0; i < this.tableSize; i++) {
-      initFrame[i] = Math.sin((i / this.tableSize) * twoPi);
+    // The table comes with the node: sent as a message it would arrive after the note has begun
+    var given = options && options.processorOptions && options.processorOptions.frames;
+    if (Array.isArray(given) && given.length > 0) {
+      this.loadFrames(given);
+    } else {
+      var initFrame = new Float32Array(this.tableSize);
+      var twoPi = 6.283185307179586;
+      for (var i = 0; i < this.tableSize; i++) {
+        initFrame[i] = Math.sin((i / this.tableSize) * twoPi);
+      }
+      this.loadFrames([initFrame]);
     }
-    this.loadFrames([initFrame]);
 
     var self = this;
     this.port.onmessage = function(e) {
@@ -51,6 +59,13 @@ class WavetableSynthProcessor extends AudioWorkletProcessor {
   loadFrames(rawFrames) {
     var count = Math.min(16, Math.max(1, rawFrames.length));
     var n = this.tableSize;
+    var key = this.checksum(rawFrames, count);
+    var known = WAVETABLE_MIPS.get(key);
+    if (known) {
+      this.numFrames = count;
+      this.mipTables = known;
+      return;
+    }
     var twoPiOverN = 6.283185307179586 / n;
     var mipCount = this.mipHarmonicCaps.length;
     var nextMips = [];
@@ -116,6 +131,25 @@ class WavetableSynthProcessor extends AudioWorkletProcessor {
 
     this.numFrames = count;
     this.mipTables = nextMips;
+    // Forget the oldest: editing a table makes a new one with every change
+    if (WAVETABLE_MIPS.size >= 48) WAVETABLE_MIPS.delete(WAVETABLE_MIPS.keys().next().value);
+    WAVETABLE_MIPS.set(key, nextMips);
+  }
+
+  checksum(rawFrames, count) {
+    var h1 = 0x811c9dc5;
+    var h2 = 0x41c6ce57;
+    for (var f = 0; f < count; f++) {
+      var src = rawFrames[f];
+      var len = src && src.length ? src.length : 0;
+      h1 = Math.imul(h1 ^ len, 16777619);
+      for (var i = 0; i < len; i++) {
+        var v = Math.round((Number(src[i]) || 0) * 1e6) | 0;
+        h1 = Math.imul(h1 ^ v, 16777619);
+        h2 = Math.imul(h2 ^ v, 1597334677) ^ (h2 >>> 13);
+      }
+    }
+    return count + ':' + (h1 >>> 0) + ':' + (h2 >>> 0);
   }
 
   safeClamp(v, min, max, fallback) {
