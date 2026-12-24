@@ -6125,13 +6125,15 @@ export class SynthEngine {
     return buffer;
   }
 
+  /** Renders one note with the engine that also plays the keyboard, unless `mode` names another. */
   public static async renderPatchOffline(
     patch: SynthPatch,
     midi: number,
     holdSec: number,
     totalSec: number,
     velocity = 100,
-    sampleRate = 44100
+    sampleRate = 44100,
+    mode: EngineMode = storedEngineMode()
   ): Promise<AudioBuffer> {
     const lengthSamples = Math.max(1024, Math.ceil(totalSec * sampleRate));
     const OfflineCtx =
@@ -6140,7 +6142,7 @@ export class SynthEngine {
         .webkitOfflineAudioContext;
     const offline = new OfflineCtx(2, lengthSamples, sampleRate);
     const engine = new SynthEngine();
-    engine.engineMode = 'classic';
+    engine.engineMode = mode;
     const offlineAsAudio = offline as unknown as AudioContext;
     engine.ctx = offlineAsAudio;
     engine.patch = patch;
@@ -6151,9 +6153,16 @@ export class SynthEngine {
     engine.buildMasterChain(offlineAsAudio);
 
     const velNorm = clampFinite(velocity / 127, 0.02, 1, 0.78);
-    const voice = engine.buildVoiceGraph('offline_preview', midi, velNorm, 0);
+    const releaseAt = Math.max(0.02, Math.min(totalSec - 0.04, holdSec));
+    // Falls back to the classic engine if the library cannot play the patch
+    await engine.prepareSynth();
+    const synth = engine.playsClassic ? null : engine.synth;
+    if (synth) {
+      synth.play(midi, releaseAt, velNorm, 0);
+      await synth.synced();
+    }
+    const voice = synth ? null : engine.buildVoiceGraph('offline_preview', midi, velNorm, 0);
     if (voice) {
-      const releaseAt = Math.max(0.02, Math.min(totalSec - 0.04, holdSec));
       for (const rel of voice.releaseCallbacks) {
         rel(releaseAt);
       }
@@ -6167,6 +6176,7 @@ export class SynthEngine {
     if (voice) {
       engine.cleanupVoiceNodes(voice);
     }
+    engine.dropSynth();
     engine.ctx = null;
     return rendered;
   }
