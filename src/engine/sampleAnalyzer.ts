@@ -1165,6 +1165,11 @@ function buildArchetypePatch(
       gain: Number(clamp(0.07 + profile.noiseRatio * 0.25, 0.05, 0.28).toFixed(2)),
     };
 
+    // Without it the noise would keep the string sounding for as long as the key is held
+    const burst = createDefaultNode('envelope', 'env2', { x: 48, y: 480 });
+    burst.label = 'Pluck Burst';
+    burst.params = { ...burst.params, attack: 0.001, decay: 0.04, sustain: 0, release: 0.04, curve: 'standard', velocitySens: 0 };
+
     const comb = createDefaultNode('combFilter', 'comb1', { x: 320, y: 96 });
     comb.label = 'Body Cavity Comb';
     comb.params = {
@@ -1178,9 +1183,10 @@ function buildArchetypePatch(
       mix: 0.28,
     };
 
-    nodes.push(str, noise, comb, eq, flt, env, rev, out);
+    nodes.push(str, noise, burst, comb, eq, flt, env, rev, out);
     connections.push(
-      { id: 'c1', fromNode: 'nz1', fromPort: 'out', toNode: 'str1', toPort: 'exciter', amount: 0.4 },
+      { id: 'c0', fromNode: 'nz1', fromPort: 'out', toNode: 'env2', toPort: 'in', amount: 1.0 },
+      { id: 'c1', fromNode: 'env2', fromPort: 'out', toNode: 'str1', toPort: 'exciter', amount: 0.4 },
       { id: 'c2', fromNode: 'str1', fromPort: 'out', toNode: 'comb1', toPort: 'in', amount: 1.0 },
       { id: 'c3', fromNode: 'comb1', fromPort: 'out', toNode: 'eq1', toPort: 'in', amount: 1.0 },
       { id: 'c4', fromNode: 'eq1', fromPort: 'out', toNode: 'flt1', toPort: 'in', amount: 1.0 },
@@ -1661,8 +1667,60 @@ function computeMatchScore(
   return Math.round(clamp(combined * 100, 32, 97));
 }
 
+/** How fast a plucked note fades, in dB per second: a straight line through its level from the peak down to -30 dB. */
+function measureFadeRate(samples: Float32Array, sampleRate: number, withinSec: number): number | null {
+  const hop = Math.round(sampleRate * 0.01);
+  const levels: number[] = [];
+  for (let start = 0; start + hop <= samples.length; start += hop) {
+    let sum = 1e-12;
+    for (let i = start; i < start + hop; i++) sum += samples[i] * samples[i];
+    levels.push(10 * Math.log10(sum / hop));
+  }
+  const peak = levels.indexOf(Math.max(...levels));
+  let end = peak;
+  while (end < levels.length && end * 0.01 < withinSec && levels[end] > levels[peak] - 30) end++;
+  const n = end - peak;
+  if (n < 5) return null;
+  const meanX = (n - 1) / 2;
+  const meanY = levels.slice(peak, end).reduce((a, b) => a + b, 0) / n;
+  let xy = 0;
+  let xx = 0;
+  for (let i = 0; i < n; i++) {
+    xy += (i - meanX) * (levels[peak + i] - meanY);
+    xx += (i - meanX) ** 2;
+  }
+  return Math.max(0, (-xy / xx) * 100);
+}
+
+/** Lets the string itself do the fading, and the envelope only what is too fast for the string. */
+function setPluckFade(patch: SynthPatch, hz: number, dbPerSec: number): void {
+  const str = patch.nodes.find((n) => n.type === 'physicalString');
+  const env = patch.nodes.find((n) => n.id === 'env1');
+  if (!str || !env) return;
+  // The string loses `decay ** power` in every cycle
+  const power = Math.min(1.5, 210 / Math.max(55, hz));
+  const decay = clamp(10 ** (-dbPerSec / (20 * hz * power)), 0.94, 0.995);
+  const rest = dbPerSec + 20 * hz * power * Math.log10(decay);
+  str.params.decay = Number(decay.toFixed(4));
+  const sustain = rest > 6 ? 0.02 : 0.95;
+  env.params.sustain = sustain;
+  env.params.decay = rest > 6 ? Number(clamp((-20 * Math.log10(sustain)) / rest, 0.04, 6).toFixed(2)) : 0.1;
+}
+
+/** By how many dB the synth's overtones are too weak, over those that matter in the sample. */
+function missingOvertones(sampleSpec: Float32Array, synthSpec: Float32Array, hz: number): number {
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < SPECTRUM_BANDS; i++) {
+    if (spectrumBandFreq(i) < hz * 1.7 || sampleSpec[i] < -35) continue;
+    sum += clamp(sampleSpec[i] - synthSpec[i], -30, 30);
+    count++;
+  }
+  return count > 0 ? sum / count : 0;
+}
+
 /**
- * Full 2-pass closed-loop sample reconstruction using SynthEngine.renderPatchOffline.
+ * Closed-loop sample reconstruction using SynthEngine.renderPatchOffline.
  */
 export async function reconstructPatchFromSample(
   patchName: string,
@@ -1680,45 +1738,68 @@ export async function reconstructPatchFromSample(
   const { patch, summaryNotes } = buildArchetypePatch(patchName, profile, archetypeUsed);
 
   const renderTotalSec = clamp(profile.durationSec, 0.75, 2.2);
+  const plucked = archetypeUsed === 'physicalPluck';
   const renderHoldSec = clamp(
-    profile.sustainLevel < 0.16 ? Math.min(0.28, renderTotalSec * 0.35) : renderTotalSec * 0.62,
+    plucked ? renderTotalSec : profile.sustainLevel < 0.16 ? Math.min(0.28, renderTotalSec * 0.35) : renderTotalSec * 0.62,
     0.16,
     renderTotalSec - 0.15
   );
 
-  // Pass 1: Initial offline render at detected MIDI note
-  let renderedBuffer = await SynthEngine.renderPatchOffline(
-    patch,
-    profile.midiNote,
-    renderHoldSec,
-    renderTotalSec,
-    104,
-    44100
-  );
-  let synthMono = mixBufferToMono(renderedBuffer, 0, renderTotalSec);
-  let synthSpectrumDb = magSpectrumToLogBands64(
-    computeAverageMagSpectrum(synthMono, 0, 1),
-    renderedBuffer.sampleRate
-  );
+  const sampleFade = plucked
+    ? measureFadeRate(mixBufferToMono(buffer, trimStartSec, trimEndSec), buffer.sampleRate, renderHoldSec)
+    : null;
+  let fade = sampleFade ?? 0;
+  if (sampleFade !== null) setPluckFade(patch, profile.fundamentalHz, fade);
 
-  // Pass 2: Closed-loop spectral error correction on Parametric EQ + Filter cutoff
+  const render = async () => {
+    const audio = await SynthEngine.renderPatchOffline(
+      patch,
+      profile.midiNote,
+      renderHoldSec,
+      renderTotalSec,
+      104,
+      44100
+    );
+    const mono = mixBufferToMono(audio, 0, renderTotalSec);
+    const spectrumDb = magSpectrumToLogBands64(computeAverageMagSpectrum(mono, 0, 1), audio.sampleRate);
+    return { audio, mono, spectrumDb };
+  };
+
+  // Initial offline render at the detected MIDI note
+  let synth = await render();
+
+  // A plucked string: correct how fast it and its overtones fade, before the EQ makes up for the rest
+  const str = patch.nodes.find((n) => n.type === 'physicalString');
+  if (sampleFade !== null && str) {
+    for (let pass = 0; pass < 2; pass++) {
+      const synthFade = measureFadeRate(synth.mono, 44100, renderHoldSec);
+      if (synthFade !== null) fade = Math.max(1, fade + sampleFade - synthFade);
+      setPluckFade(patch, profile.fundamentalHz, fade);
+      const missing = missingOvertones(profile.sampleSpectrumDb, synth.spectrumDb, profile.fundamentalHz);
+      const damping = Number(str.params.damping) - clamp(missing * 0.025, -0.25, 0.25);
+      str.params.damping = Number(clamp(damping, 0.02, 0.9).toFixed(2));
+      synth = await render();
+    }
+  }
+
+  // Closed-loop spectral error correction on Parametric EQ + Filter cutoff
   const eqNode = patch.nodes.find((n) => n.type === 'parametricEq');
   const fltNode = patch.nodes.find((n) => n.type === 'filter');
   if (eqNode && fltNode) {
     const targetLow = bandRangeMean(profile.sampleSpectrumDb, 55, 220);
-    const synthLow = bandRangeMean(synthSpectrumDb, 55, 220);
+    const synthLow = bandRangeMean(synth.spectrumDb, 55, 220);
     const errLow = targetLow - synthLow;
 
     const targetMid1 = bandRangeMean(profile.sampleSpectrumDb, 220, 950);
-    const synthMid1 = bandRangeMean(synthSpectrumDb, 220, 950);
+    const synthMid1 = bandRangeMean(synth.spectrumDb, 220, 950);
     const errMid1 = targetMid1 - synthMid1;
 
     const targetMid2 = bandRangeMean(profile.sampleSpectrumDb, 950, 3800);
-    const synthMid2 = bandRangeMean(synthSpectrumDb, 950, 3800);
+    const synthMid2 = bandRangeMean(synth.spectrumDb, 950, 3800);
     const errMid2 = targetMid2 - synthMid2;
 
     const targetAir = bandRangeMean(profile.sampleSpectrumDb, 3800, 12000);
-    const synthAir = bandRangeMean(synthSpectrumDb, 3800, 12000);
+    const synthAir = bandRangeMean(synth.spectrumDb, 3800, 12000);
     const errAir = targetAir - synthAir;
 
     eqNode.params.lowGain = Number(
@@ -1738,25 +1819,13 @@ export async function reconstructPatchFromSample(
     const cutoffScale = errAir > 3 ? 1.32 : errAir < -4 ? 0.72 : 1.0;
     fltNode.params.cutoff = Math.round(clamp(curCutoff * cutoffScale, 420, 14000));
 
-    renderedBuffer = await SynthEngine.renderPatchOffline(
-      patch,
-      profile.midiNote,
-      renderHoldSec,
-      renderTotalSec,
-      104,
-      44100
-    );
-    synthMono = mixBufferToMono(renderedBuffer, 0, renderTotalSec);
-    synthSpectrumDb = magSpectrumToLogBands64(
-      computeAverageMagSpectrum(synthMono, 0, 1),
-      renderedBuffer.sampleRate
-    );
+    synth = await render();
   }
 
-  const synthEnvelope = computeEnvelope64(synthMono);
+  const synthEnvelope = computeEnvelope64(synth.mono);
   const matchScorePct = computeMatchScore(
     profile.sampleSpectrumDb,
-    synthSpectrumDb,
+    synth.spectrumDb,
     profile.sampleEnvelope,
     synthEnvelope
   );
@@ -1765,9 +1834,9 @@ export async function reconstructPatchFromSample(
     profile,
     archetypeUsed,
     patch,
-    synthSpectrumDb,
+    synthSpectrumDb: synth.spectrumDb,
     synthEnvelope,
-    renderedBuffer,
+    renderedBuffer: synth.audio,
     matchScorePct,
     summaryNotes,
   };
