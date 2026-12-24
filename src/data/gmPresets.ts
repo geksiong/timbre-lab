@@ -1,3 +1,4 @@
+import { GM_INSTRUMENTS } from './gmInstruments';
 import { ModMatrixSlot, PresetCategory, SynthConnection, SynthNode, SynthPatch } from '../engine/types';
 
 interface GmDef {
@@ -2133,7 +2134,7 @@ function buildGmPatch(def: GmDef): SynthPatch {
   };
 }
 
-export const GM_PRESETS: SynthPatch[] = GM_DEFINITIONS.map(buildGmPatch);
+export const GM_PRESETS: SynthPatch[] = GM_DEFINITIONS.map((def) => ({ ...buildGmPatch(def), ...GM_INSTRUMENTS[def.program] }));
 
 export const GM_FAMILY_TABS: { id: PresetCategory | 'gm-all'; label: string }[] = [
   { id: 'gm-all', label: 'All GM (128)' },
