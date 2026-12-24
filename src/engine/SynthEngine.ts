@@ -3863,7 +3863,17 @@ export class SynthEngine {
           const ws = track(ctx.createWaveShaper());
           ws.oversample = '2x';
 
-          inBus.connect(dry);
+          // Oversampling delays the shaped sound (by 128 samples in Chrome). The dry sound goes through a
+          // straight-line shaper so that both arrive together; it is made quieter first, as shapers clip at 1.
+          const headroom = 16;
+          const dryDown = track(ctx.createGain());
+          const dryAlign = track(ctx.createWaveShaper());
+          dryDown.gain.value = 1 / headroom;
+          dryAlign.curve = new Float32Array([-1, 0, 1]);
+          dryAlign.oversample = '2x';
+          inBus.connect(dryDown);
+          dryDown.connect(dryAlign);
+          dryAlign.connect(dry);
           dry.connect(outBus);
           inBus.connect(ws);
           ws.connect(wet);
@@ -3875,7 +3885,7 @@ export class SynthEngine {
             const asym = clampFinite(merged.asymmetry, 0, 1, 0.15);
             const mix = clampFinite(merged.mix, 0, 1, 0.6);
             ws.curve = this.getShaperCurve(drive, asym);
-            setAudioParam(dry.gain, 1 - mix, t, 0.01, immediate);
+            setAudioParam(dry.gain, (1 - mix) * headroom, t, 0.01, immediate);
             setAudioParam(wet.gain, mix, t, 0.01, immediate);
           };
 

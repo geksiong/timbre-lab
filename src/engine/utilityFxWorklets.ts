@@ -230,8 +230,9 @@ class PhaserFlangerProcessor extends AudioWorkletProcessor {
         const fR = Math.max(60, Math.min(sampleRate * 0.4, center * Math.pow(2, (lfoR * 2 - 1) * depth * 2.2)));
         const tL = Math.tan((Math.PI * fL) / sampleRate);
         const tR = Math.tan((Math.PI * fR) / sampleRate);
-        const aL = (1 - tL) / (1 + tL);
-        const aR = (1 - tR) / (1 + tR);
+        // Negative below a quarter of the sample rate: the other sign puts the notches near the top of the range
+        const aL = (tL - 1) / (tL + 1);
+        const aR = (tR - 1) / (tR + 1);
 
         let sigL = Math.tanh(dryL + this.fbL * feedback);
         let sigR = Math.tanh(dryR + this.fbR * feedback);

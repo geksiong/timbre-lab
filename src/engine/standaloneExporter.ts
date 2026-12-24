@@ -1389,8 +1389,11 @@ export class TimbreLabSynth {
         const curve = new Float32Array(512), k = 1 + drive * 18;
         for (let i = 0; i < 512; i++) curve[i] = Math.tanh(((i * 2) / 512 - 1 + asym * 0.35) * k) / Math.tanh(k);
         ws.curve = curve; ws.oversample = '2x';
-        dry.gain.value = 1 - mix; wet.gain.value = mix;
-        inp.connect(dry); dry.connect(out); inp.connect(ws); ws.connect(wet); wet.connect(out);
+        // The dry sound takes the same oversampling delay as the shaped one, made quieter first as shapers clip at 1
+        const down = track(ctx.createGain()), align = track(ctx.createWaveShaper());
+        down.gain.value = 1 / 16; align.curve = new Float32Array([-1, 0, 1]); align.oversample = '2x';
+        dry.gain.value = (1 - mix) * 16; wet.gain.value = mix;
+        inp.connect(down); down.connect(align); align.connect(dry); dry.connect(out); inp.connect(ws); ws.connect(wet); wet.connect(out);
         audioIn.set(node.id + ':in', inp); audioOut.set(node.id + ':out', out);
         modTargets.set(node.id + ':mix', { param: wet.gain, scale: 0.6 });
       } else if (node.type === 'formantFilter') {
