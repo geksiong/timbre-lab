@@ -931,8 +931,16 @@ export class TimbreLabSynth {
         const inp = this.ctx.createGain(), out = this.ctx.createGain(), dry = this.ctx.createGain(), wet = this.ctx.createGain();
         const comp = this.ctx.createDynamicsCompressor(), shaper = this.ctx.createWaveShaper(), shDry = this.ctx.createGain(), shWet = this.ctx.createGain(), makeup = this.ctx.createGain();
         shaper.oversample = '2x';
-        inp.connect(dry); dry.connect(out);
-        inp.connect(comp); comp.connect(shDry); shDry.connect(makeup); comp.connect(shaper); shaper.connect(shWet); shWet.connect(makeup); makeup.connect(wet); wet.connect(out);
+        // What is mixed back in takes the same delays as the compressor and the oversampled shaper, or the two would
+        // cancel out at some pitches. It is made quieter first, as shapers clip at 1
+        const idle = this.ctx.createDynamicsCompressor(); idle.threshold.value = 0; idle.knee.value = 0; idle.ratio.value = 1;
+        const straight = (from, to) => {
+          const down = this.ctx.createGain(), line = this.ctx.createWaveShaper();
+          down.gain.value = 1 / 16; line.curve = new Float32Array([-1, 0, 1]); line.oversample = '2x';
+          from.connect(down); down.connect(line); line.connect(to);
+        };
+        inp.connect(idle); straight(idle, dry); dry.connect(out);
+        inp.connect(comp); straight(comp, shDry); shDry.connect(makeup); comp.connect(shaper); shaper.connect(shWet); shWet.connect(makeup); makeup.connect(wet); wet.connect(out);
         let lastDrive = -1;
         const update = () => {
           comp.threshold.value = clampFinite((Number(p.threshold) ?? -16) + this._getMasterOffset(node.id, 'threshold') * 20, -60, 0, -16);
@@ -947,10 +955,10 @@ export class TimbreLabSynth {
             for (let i = 0; i < 1024; i++) { const x = (i * 2) / 1023 - 1; c[i] = Math.tanh(x * dVal) / norm; }
             shaper.curve = c; lastDrive = dVal;
           }
-          shDry.gain.value = 1 - tg * 0.75; shWet.gain.value = tg * 0.75;
+          shDry.gain.value = (1 - tg * 0.75) * 16; shWet.gain.value = tg * 0.75;
           makeup.gain.value = clampFinite((Number(p.makeup) || 1.25) + this._getMasterOffset(node.id, 'makeup') * 1.2, 0.2, 4.0, 1.25);
           const mx = clampFinite((Number(p.mix) ?? 0.85) + this._getMasterOffset(node.id, 'mix') * 0.75, 0, 1, 0.85);
-          dry.gain.value = 1 - mx; wet.gain.value = mx;
+          dry.gain.value = (1 - mx) * 16; wet.gain.value = mx;
         };
         update();
         prev.connect(inp); prev = out;

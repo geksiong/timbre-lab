@@ -2276,11 +2276,30 @@ export class SynthEngine {
     const shaperDry = ctx.createGain();
     const makeupGain = ctx.createGain();
 
-    input.connect(dryGain);
+    // The browser's compressor looks 6 ms ahead and the oversampled shaper adds 128 samples (in Chrome). What is
+    // mixed back in takes the same way, through a compressor that does nothing and a straight-line shaper, or
+    // the two would cancel out at some pitches. It is made quieter first, as shapers clip at 1.
+    const headroom = 16;
+    const idleComp = ctx.createDynamicsCompressor();
+    idleComp.threshold.value = 0;
+    idleComp.knee.value = 0;
+    idleComp.ratio.value = 1;
+    const straight = (source: AudioNode, to: AudioNode): AudioNode[] => {
+      const down = ctx.createGain();
+      down.gain.value = 1 / headroom;
+      const line = ctx.createWaveShaper();
+      line.curve = new Float32Array([-1, 0, 1]);
+      line.oversample = '2x';
+      source.connect(down);
+      down.connect(line);
+      line.connect(to);
+      return [down, line];
+    };
+    input.connect(idleComp);
+    const aligned = [idleComp, ...straight(idleComp, dryGain), ...straight(comp, shaperDry)];
     dryGain.connect(output);
 
     input.connect(comp);
-    comp.connect(shaperDry);
     shaperDry.connect(makeupGain);
     comp.connect(shaper);
     shaper.connect(shaperWet);
@@ -2320,12 +2339,12 @@ export class SynthEngine {
       comp.attack.setTargetAtTime(attack, t, 0.015);
       comp.release.setTargetAtTime(release, t, 0.015);
 
-      shaper.curve = this.getShaperCurve(tapeGlue * 0.65, 0.08);
-      shaperDry.gain.setTargetAtTime(1 - tapeGlue * 0.75, t, 0.015);
+      shaper.curve = this.getShaperCurve(tapeGlue * 0.65, 0.08, true);
+      shaperDry.gain.setTargetAtTime((1 - tapeGlue * 0.75) * headroom, t, 0.015);
       shaperWet.gain.setTargetAtTime(tapeGlue * 0.75, t, 0.015);
 
       makeupGain.gain.setTargetAtTime(makeup, t, 0.015);
-      dryGain.gain.setTargetAtTime(1 - mix, t, 0.015);
+      dryGain.gain.setTargetAtTime((1 - mix) * headroom, t, 0.015);
       wetGain.gain.setTargetAtTime(mix, t, 0.015);
     };
 
@@ -2346,6 +2365,7 @@ export class SynthEngine {
         shaper.disconnect();
         shaperWet.disconnect();
         shaperDry.disconnect();
+        for (const n of aligned) n.disconnect();
         makeupGain.disconnect();
       },
     };
@@ -6053,8 +6073,9 @@ export class SynthEngine {
     return curve;
   }
 
-  private getShaperCurve(drive: number, asymmetry: number): Float32Array<ArrayBuffer> {
-    const key = `${drive.toFixed(2)}_${asymmetry.toFixed(2)}`;
+  /** `silent`: without the constant offset that an asymmetric curve has at rest. */
+  private getShaperCurve(drive: number, asymmetry: number, silent = false): Float32Array<ArrayBuffer> {
+    const key = `${drive.toFixed(2)}_${asymmetry.toFixed(2)}_${silent}`;
     const existing = this.shaperCurves.get(key);
     if (existing) return existing;
 
@@ -6064,6 +6085,11 @@ export class SynthEngine {
     for (let i = 0; i < samples; i++) {
       const x = (i * 2) / samples - 1 + asymmetry * 0.35;
       curve[i] = Math.tanh(x * k) / Math.tanh(k);
+    }
+    if (silent) {
+      // Silence falls between the two middle points
+      const rest = (curve[samples / 2 - 1] + curve[samples / 2]) / 2;
+      for (let i = 0; i < samples; i++) curve[i] -= rest;
     }
     if (this.shaperCurves.size > 48) {
       const firstKey = this.shaperCurves.keys().next().value;
