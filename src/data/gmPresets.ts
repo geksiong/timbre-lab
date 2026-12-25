@@ -208,7 +208,9 @@ function buildGmPatch(def: GmDef): SynthPatch {
   const connections: SynthConnection[] = [];
   const modMatrix: ModMatrixSlot[] = [];
 
-  const revMix = def.reverbMix ?? 0.22;
+  // Only a touch of room, unless the space is part of the sound
+  const spacious = def.program >= 88;
+  const revMix = def.reverbMix ?? (spacious ? 0.22 : 0.07);
   const cutoff = def.cutoff ?? 3200;
   const attack = def.attack ?? 0.01;
   const decay = def.decay ?? 0.6;
@@ -1677,7 +1679,7 @@ function buildGmPatch(def: GmDef): SynthPatch {
         type: 'reverb',
         label: 'Room Hall',
         position: { x: 1130, y: 90 },
-        params: { size: 1.9, damping: 0.5, mix: Math.max(0.24, revMix) },
+        params: { size: 1.9, damping: 0.5, mix: def.program === 82 ? revMix : Math.max(0.24, revMix) },
       },
       {
         id: 'out1',

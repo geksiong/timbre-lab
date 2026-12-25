@@ -150,7 +150,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Chamber Reverb',
         position: { x: 1220, y: 110 },
-        params: { size: 1.5, damping: 0.52, mix: 0.28 },
+        params: { size: 1.5, damping: 0.52, mix: 0.08 },
       },
       {
         id: 'bus1',
@@ -351,7 +351,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Courtyard Hall',
         position: { x: 1390, y: 110 },
-        params: { size: 1.95, damping: 0.62, mix: 0.3 },
+        params: { size: 1.95, damping: 0.62, mix: 0.09 },
       },
       {
         id: 'out1',
@@ -510,7 +510,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Stage Ambience',
         position: { x: 1380, y: 90 },
-        params: { size: 1.15, damping: 0.45, mix: 0.22 },
+        params: { size: 1.15, damping: 0.45, mix: 0.07 },
       },
       {
         id: 'out1',
@@ -619,7 +619,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Concert Hall',
         position: { x: 1640, y: 90 },
-        params: { size: 2.1, damping: 0.48, mix: 0.28 },
+        params: { size: 2.1, damping: 0.48, mix: 0.08 },
       },
       {
         id: 'out1',
@@ -728,7 +728,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Temple Hall',
         position: { x: 1140, y: 90 },
-        params: { size: 2.1, damping: 0.45, mix: 0.32 },
+        params: { size: 2.1, damping: 0.45, mix: 0.1 },
       },
       {
         id: 'out1',
@@ -845,7 +845,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Outdoor Plaza',
         position: { x: 1390, y: 90 },
-        params: { size: 1.4, damping: 0.4, mix: 0.22 },
+        params: { size: 1.4, damping: 0.4, mix: 0.07 },
       },
       {
         id: 'out1',
@@ -940,7 +940,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Tatami Room',
         position: { x: 1130, y: 110 },
-        params: { size: 1.4, damping: 0.55, mix: 0.25 },
+        params: { size: 1.4, damping: 0.55, mix: 0.07 },
       },
       {
         id: 'out1',
@@ -1092,7 +1092,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Cedar Sanctuary',
         position: { x: 1380, y: 90 },
-        params: { size: 2.2, damping: 0.56, mix: 0.34 },
+        params: { size: 2.2, damping: 0.56, mix: 0.1 },
       },
       {
         id: 'out1',
@@ -1261,7 +1261,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Dry Room',
         position: { x: 1380, y: 90 },
-        params: { size: 0.9, damping: 0.6, mix: 0.16 },
+        params: { size: 0.9, damping: 0.6, mix: 0.05 },
       },
       {
         id: 'out1',
@@ -1363,7 +1363,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Chamber Reverb',
         position: { x: 1130, y: 90 },
-        params: { size: 1.85, damping: 0.45, mix: 0.29 },
+        params: { size: 1.85, damping: 0.45, mix: 0.09 },
       },
       {
         id: 'out1',
@@ -1464,7 +1464,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Hall Reverb',
         position: { x: 870, y: 90 },
-        params: { size: 2.3, damping: 0.55, mix: 0.34 },
+        params: { size: 2.3, damping: 0.55, mix: 0.1 },
       },
       {
         id: 'out1',
@@ -1556,7 +1556,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Stone Courtyard',
         position: { x: 1120, y: 90 },
-        params: { size: 1.6, damping: 0.5, mix: 0.26 },
+        params: { size: 1.6, damping: 0.5, mix: 0.08 },
       },
       {
         id: 'out1',
@@ -1657,7 +1657,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Warm Room',
         position: { x: 1130, y: 90 },
-        params: { size: 1.25, damping: 0.52, mix: 0.24 },
+        params: { size: 1.25, damping: 0.52, mix: 0.07 },
       },
       {
         id: 'out1',
@@ -1758,7 +1758,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Island Courtyard',
         position: { x: 1140, y: 90 },
-        params: { size: 1.45, damping: 0.42, mix: 0.25 },
+        params: { size: 1.45, damping: 0.42, mix: 0.07 },
       },
       {
         id: 'out1',
@@ -1859,7 +1859,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Mountain Echo',
         position: { x: 870, y: 90 },
-        params: { size: 2.8, damping: 0.48, mix: 0.36 },
+        params: { size: 2.8, damping: 0.48, mix: 0.1 },
       },
       {
         id: 'out1',
@@ -1972,7 +1972,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Valley Air',
         position: { x: 1140, y: 90 },
-        params: { size: 2.0, damping: 0.45, mix: 0.28 },
+        params: { size: 2.0, damping: 0.45, mix: 0.08 },
       },
       {
         id: 'out1',
@@ -2141,7 +2141,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Open Steppe Air',
         position: { x: 1220, y: 110 },
-        params: { size: 1.75, damping: 0.56, mix: 0.28 },
+        params: { size: 1.75, damping: 0.56, mix: 0.08 },
       },
       {
         id: 'bus1',
@@ -2342,7 +2342,7 @@ export const ETHNIC_PRESETS: SynthPatch[] = [
         type: 'reverb',
         label: 'Chamber Hall',
         position: { x: 1130, y: 110 },
-        params: { size: 1.85, damping: 0.48, mix: 0.3 },
+        params: { size: 1.85, damping: 0.48, mix: 0.09 },
       },
       {
         id: 'out1',
