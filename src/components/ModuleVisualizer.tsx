@@ -299,6 +299,7 @@ function buildModuleVisual(node: SynthNode, wavetables?: WavetableAsset[]): Visu
 
     case 'physicalString': {
       const excitation = String(p.excitation ?? 'pluck');
+      const bowed = excitation === 'bow' || excitation === 'stickSlip';
       const bowPos = clamp(Number(p.bowPosition ?? 0.14), 0.04, 0.48);
       const bowPres = clamp(Number(p.bowPressure ?? 0.56), 0.05, 1);
       const damping = clamp(Number(p.damping ?? 0.45), 0.05, 0.98);
@@ -317,7 +318,7 @@ function buildModuleVisual(node: SynthNode, wavetables?: WavetableAsset[]): Visu
           const posFactor = Math.sin(k * Math.PI * bowPos);
           const rolloff = Math.pow(1 - damping * 0.75, k - 1) * (0.35 + brightness * 0.85);
           const harmonicAmp =
-            excitation === 'bow'
+            bowed
               ? (posFactor / k) * rolloff * (0.7 + bowPres * 0.6)
               : excitation === 'hammer'
                 ? (posFactor / Math.pow(k, 1.45)) * rolloff
@@ -327,7 +328,7 @@ function buildModuleVisual(node: SynthNode, wavetables?: WavetableAsset[]): Visu
         if (symp > 0.02) {
           sum = sum * (1 - symp * 0.3) + Math.tanh(sum * (1 + symp * 3)) * symp * 0.35;
         }
-        if (rosin > 0.02 && excitation === 'bow') {
+        if (rosin > 0.02 && bowed) {
           sum += Math.sin(i * 19.3) * Math.cos(i * 7.7) * rosin * 0.06;
         }
         samples.push(sum);

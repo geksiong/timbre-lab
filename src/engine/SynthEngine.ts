@@ -3341,7 +3341,7 @@ export class SynthEngine {
               const oct = clampFinite(merged.octave, -3, 3, 0);
               const freq = clampFinite(baseFreq * Math.pow(2, oct + this.pitchBendSemitones / 12), 25, 5500, 220);
               const exc = String(merged.excitation ?? 'pluck');
-              const modeNum = exc === 'bow' ? 1 : exc === 'hammer' ? 2 : 0;
+              const modeNum = exc === 'bow' || exc === 'stickSlip' ? 1 : exc === 'hammer' ? 2 : 0;
 
               setAudioParam(freqParam, freq, t, 0.004, immediate);
               dampParam.setValueAtTime(clampFinite(merged.damping, 0.02, 0.99, 0.45), t);
