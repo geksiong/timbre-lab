@@ -81,6 +81,13 @@ export const WAVETABLE_PRESETS: SynthPatch[] = [
         params: { waveform: 'wander', rate: 0.24, depth: 0.42, delay: 0.45 },
       },
       {
+        id: 'hp1',
+        type: 'filter',
+        label: 'Centre the Wave',
+        position: { x: 198, y: 200 },
+        params: { mode: 'highpass', cutoff: 40, resonance: 0.6, keyTrack: 0, gain: 0 },
+      },
+      {
         id: 'flt1',
         type: 'filter',
         label: 'Warm Lowpass',
@@ -140,7 +147,8 @@ export const WAVETABLE_PRESETS: SynthPatch[] = [
       },
     ],
     connections: [
-      { id: 'c1', fromNode: 'wt1', fromPort: 'out', toNode: 'flt1', toPort: 'in', amount: 1 },
+      { id: 'c1', fromNode: 'wt1', fromPort: 'out', toNode: 'hp1', toPort: 'in', amount: 1 },
+      { id: 'c1b', fromNode: 'hp1', fromPort: 'out', toNode: 'flt1', toPort: 'in', amount: 1 },
       { id: 'c2', fromNode: 'lfo1', fromPort: 'cv', toNode: 'wt1', toPort: 'pos', amount: 0.24 },
       { id: 'c3', fromNode: 'flt1', fromPort: 'out', toNode: 'cho1', toPort: 'in', amount: 1 },
       { id: 'c4', fromNode: 'cho1', fromPort: 'out', toNode: 'env1', toPort: 'in', amount: 1 },

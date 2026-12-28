@@ -1196,7 +1196,7 @@ export const MODULE_REGISTRY: Record<ModuleType, ModuleDefinition> = {
         ],
         defaultValue: 'sine',
       },
-      { key: 'rate', label: 'Rate', type: 'range', min: 0.02, max: 24, step: 0.01, unit: 'Hz', scale: 'log', defaultValue: 5.2 },
+      { key: 'rate', label: 'Rate', type: 'range', min: 0.02, max: 40, step: 0.01, unit: 'Hz', scale: 'log', defaultValue: 5.2 },
       { key: 'depth', label: 'Depth', type: 'range', min: 0, max: 1, step: 0.01, unit: '', defaultValue: 0.35 },
       { key: 'delay', label: 'Onset Delay', type: 'range', min: 0, max: 6.0, step: 0.02, unit: 's', defaultValue: 0.18, tooltip: 'Waits briefly after a note begins before fading in vibrato or ambient drift.' },
     ],
