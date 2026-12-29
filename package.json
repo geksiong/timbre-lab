@@ -14,7 +14,7 @@
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
-    "audiofxjs": "file:vendor/audiofxjs-0.16.4.tgz",
+    "audiofxjs": "file:vendor/audiofxjs-0.16.5.tgz",
     "lucide-react": "^0.546.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
